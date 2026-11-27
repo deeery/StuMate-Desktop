@@ -14,6 +14,7 @@ import type { CSSProperties } from "react";
 import { PageTopBar, type AppContextValue } from "../App";
 import { Dialog, Field, Select } from "../components/ui";
 import { usePresence } from "../components/Presence";
+import { useNotePeek } from "../components/NotePeek";
 import {
   IconChevronDown,
   IconChevronLeft,
@@ -115,6 +116,11 @@ export function WeekPage({
   } | null>(null);
   /** 从详情栏点「编辑」时打开同一个规则对话框（复用 RecurringSection 的表单） */
   const [ruleDraft, setRuleDraft] = useState<Draft | null>(null);
+  /**
+   * 关联便签的悬停预览（v1.7.30）。挂在色点上，一次只服务一个块；
+   * 浮层本体走 portal，不占课表网格的层级。
+   */
+  const notePeek = useNotePeek();
   const [gridRef, setGridRef] = useState<HTMLDivElement | null>(null);
   const [gridHeight, setGridHeight] = useState(640);
   // 「校准周数」对话框：原版把这个入口放在页面顶栏，不再塞一条常驻提示条
@@ -767,7 +773,11 @@ export function WeekPage({
                           {blockNotes.length > 0 ? (
                             <span
                               className="block-note-dots"
-                              title={`关联便签：${blockNotes.map((n) => n.title).join("、")}`}
+                              /* v1.7.30：悬停出色卡预览。原生 title 撤掉 ——
+                                 浮层出来之后它再弹一次只是重复信息，还会盖住浮层。 */
+                              aria-label={`关联便签 ${blockNotes.length} 条`}
+                              onMouseEnter={(e) => notePeek.show(blockNotes, e.currentTarget)}
+                              onMouseLeave={notePeek.hide}
                             >
                               {blockNotes.slice(0, dotSlots).map((n) => (
                                 <span
@@ -935,6 +945,9 @@ export function WeekPage({
           </Field>
         </Dialog>
       ) : null}
+
+      {/* 关联便签悬停卡：portal 到 body，放在最后 —— 它不是布局的一部分 */}
+      {notePeek.node}
     </>
   );
 }
@@ -1327,6 +1340,9 @@ function ListView({
   onEdit: (c: ClassEntity) => void;
   onOpenFire: (fire: DayRecurringFire, dayIndex: number) => void;
 }) {
+  // 列表视图同一套悬停卡（v1.7.30）：行尾那三个色点和网格里的点是同一个语义，
+  // 一处能看便签、另一处只能看原生 tooltip 会很割裂。
+  const notePeek = useNotePeek();
   return (
     <div className="card" style={{ padding: "6px 16px 12px" }}>
       {DAY_NAMES.map((day, i) => {
@@ -1393,7 +1409,9 @@ function ListView({
                 {(classNotes.get(c.id) ?? []).length > 0 ? (
                   <span
                     className="list-note-dots"
-                    title={`关联便签：${(classNotes.get(c.id) ?? []).map((n) => n.title).join("、")}`}
+                    aria-label={`关联便签 ${(classNotes.get(c.id) ?? []).length} 条`}
+                    onMouseEnter={(e) => notePeek.show(classNotes.get(c.id) ?? [], e.currentTarget)}
+                    onMouseLeave={notePeek.hide}
                   >
                     {(classNotes.get(c.id) ?? []).slice(0, 3).map((n) => (
                       <span
@@ -1421,6 +1439,7 @@ function ListView({
       {weekClasses.length === 0 && firesByDay.every((f) => f.length === 0) ? (
         <div className="empty">这一周没有课</div>
       ) : null}
+      {notePeek.node}
     </div>
   );
 }

@@ -271,7 +271,7 @@ function HeroCard({
     tone = "var(--success)";
   } else if (allDone) {
     kicker = "今天的课上完了";
-    title = "收工";
+    title = "收工 🎉🎉🎉";
     detail = "今天没有还没结束的课了。";
     tone = "var(--success)";
   } else if (empty) {
