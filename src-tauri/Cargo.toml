@@ -1,6 +1,6 @@
 [package]
 name = "stumate-lite"
-version = "1.7.28"
+version = "1.7.29"
 description = "StuMate Lite —— Stumate 桌面端的 Tauri 重构版"
 authors = ["StuMate"]
 edition = "2021"
@@ -41,6 +41,14 @@ open = "5"
 # spawn 一个进程。更关键的是它可能被企业策略/安全软件拦掉 —— 实测本机沙箱就禁了。
 # 直接写注册表没有这些副作用，也更快。
 winreg = "0.52"
+
+# 云同步（v1.7.29）。blocking + 系统 TLS：
+# - 桌面端用 native-tls（Windows 走 SChannel）。rustls 的后端 `ring` 要编 C，
+#   本机 MSVC 只有编译器、缺 Windows SDK 的 UCRT 头，`cl.exe` 直接 D8050/C1083；
+#   SChannel 没有 C 编译，TLS 1.2/1.3 都支持，对这套 API 够用。
+# - blocking 版本 + 同步 command：Tauri 把同步命令丢进 IPC 线程池，
+#   不阻塞 UI 主线程，也就不用自己管 async runtime。
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "native-tls"] }
 
 # 提醒卡要「显示但不抢焦点」：Tauri 的 `show()` 走 SW_SHOW 会激活窗口，
 # 没有暴露 SW_SHOWNOACTIVATE 的封装，只能自己调一次 Win32。

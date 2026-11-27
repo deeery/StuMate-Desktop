@@ -12,7 +12,7 @@ import { Dialog, Field, Select, Toggle } from "../components/ui";
 import type { PageKey } from "../components/Chrome";
 import { usePresence } from "../components/Presence";
 import { IconFolder, IconTrash } from "../components/Icons";
-import { api, errorText } from "../api";
+import { api, errorText, type SyncAccountInfo, type SyncReport } from "../api";
 import { currentWeek, mondayOf } from "../model/weekSchedule";
 import { decideReminder, reminderModeOf } from "../model/reminder";
 import { parseTimetablePdf, type ParsedCourse } from "../model/timetablePdf";
@@ -411,6 +411,8 @@ export function SettingsPage({
           </div>
         </Section>
 
+        <AccountSection ctx={ctx} />
+
         <Section title="数据">
           <Row label="数据目录" hint={ctx.info.dataDir}>
             <button className="btn" onClick={() => void api.openDataDir().catch(() => undefined)}>
@@ -555,6 +557,185 @@ export function SettingsPage({
         </Dialog>
       ) : null}
     </>
+  );
+}
+
+/**
+ * 账号与同步（v1.7.29）。
+ *
+ * 不登录就是纯本地应用 —— 这一块整块不参与任何读写路径，登录后才多一条
+ * 「和服务器对齐」的通道。凭证与游标在 Rust 侧落 `account.json`，不进数据库
+ * （schema v10 冻结，加表会让安卓 Room 打不开）。
+ */
+function AccountSection({ ctx }: { ctx: AppContextValue }) {
+  const [acc, setAcc] = useState<SyncAccountInfo | null>(null);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState<"" | "login" | "sync" | "logout">("");
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  useEffect(() => {
+    void api
+      .syncAccount()
+      .then(setAcc)
+      .catch(() => undefined);
+  }, []);
+
+  /**
+   * 同步落库后必须让页面重读 —— 否则数据进了库、界面还停在旧内容，
+   * 用户看到「已同步」却发现课表纹丝不动，是在验收里最容易挨骂的一处。
+   */
+  const refreshData = async () => {
+    await Promise.all([ctx.reloadClasses(), ctx.reloadNotes()]);
+  };
+
+  const describe = (r: SyncReport) =>
+    r.replaced
+      ? `已按服务端重建本地数据（落库 ${r.applied} 条）。清库前的副本：${r.backup ?? "已保存"}`
+      : `推送 ${r.pushed} 条，拉取 ${r.pulled} 条，落库 ${r.applied} 条`;
+
+  const runLogin = async () => {
+    if (!email.trim() || !password) return;
+    setBusy("login");
+    setMsg(null);
+    try {
+      setAcc(await api.syncLogin(email.trim(), password));
+      setPassword("");
+      // 登录后立刻走一遍对齐：这份本地数据的归属还没理清，
+      // 必须以服务端为准先定一次（forceAlign），之后才是双向合并。
+      setBusy("sync");
+      try {
+        const r = await api.syncNow(true);
+        await refreshData();
+        setMsg({ ok: true, text: describe(r) });
+      } catch (e) {
+        setMsg({ ok: false, text: `已登录，但首次同步没成功：${errorText(e)}` });
+      }
+      setAcc(await api.syncAccount());
+    } catch (e) {
+      setMsg({ ok: false, text: errorText(e) });
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const runSync = async () => {
+    setBusy("sync");
+    setMsg(null);
+    try {
+      const r = await api.syncNow(false);
+      await refreshData();
+      setAcc(await api.syncAccount());
+      setMsg({ ok: true, text: describe(r) });
+    } catch (e) {
+      setMsg({ ok: false, text: errorText(e) });
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const runLogout = async () => {
+    setBusy("logout");
+    setMsg(null);
+    try {
+      await api.syncLogout();
+      setAcc(null);
+    } catch (e) {
+      setMsg({ ok: false, text: errorText(e) });
+    } finally {
+      setBusy("");
+    }
+  };
+
+  return (
+    <Section title="账号与同步">
+      {acc ? (
+        <>
+          <Row
+            label={acc.nickname || acc.email}
+            hint={`${acc.email} · ${acc.deviceName} · 同步游标 ${acc.cursor}`}
+          >
+            <div style={{ display: "flex", gap: 8 }}>
+              <button className="btn" disabled={busy !== ""} onClick={() => void runSync()}>
+                {busy === "sync" ? "同步中…" : "立即同步"}
+              </button>
+              <button className="btn" disabled={busy !== ""} onClick={() => void runLogout()}>
+                退出
+              </button>
+            </div>
+          </Row>
+          <Row
+            label="上次同步"
+            hint="改完课表或便签后点「立即同步」；自动同步留到下个版本"
+          >
+            <span className="chip">
+              {acc.lastSyncAt ? new Date(acc.lastSyncAt).toLocaleString() : "还没同步过"}
+            </span>
+          </Row>
+        </>
+      ) : (
+        <>
+          <Row
+            label="登录"
+            hint="同一邮箱多端登录后，课表与便签互相同步"
+          >
+            <div style={{ display: "flex", gap: 8 }}>
+              <input
+                className="input"
+                style={{ width: 180 }}
+                placeholder="邮箱"
+                value={email}
+                autoComplete="username"
+                onChange={(e) => setEmail(e.target.value)}
+              />
+              <input
+                className="input"
+                style={{ width: 150 }}
+                type="password"
+                placeholder="密码"
+                value={password}
+                autoComplete="current-password"
+                onChange={(e) => setPassword(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") void runLogin();
+                }}
+              />
+              <button
+                className="btn"
+                disabled={busy !== "" || !email.trim() || !password}
+                onClick={() => void runLogin()}
+              >
+                {busy === "login" ? "登录中…" : "登录"}
+              </button>
+            </div>
+          </Row>
+          <div
+            style={{
+              fontSize: 11,
+              color: "var(--on-surface-faint)",
+              padding: "2px 0 8px",
+              lineHeight: 1.6,
+            }}
+          >
+            没有账号？注册需要邀请码，在 deeer.online 的 StuMate 页面开一个。
+            本期只同步课表与便签；知识库、循环提醒、导图、附件仍走导出 / 导入备份。
+          </div>
+        </>
+      )}
+      {msg ? (
+        <div
+          style={{
+            fontSize: 11,
+            color: msg.ok ? "var(--on-surface-faint)" : "var(--error)",
+            padding: "2px 0 8px",
+            lineHeight: 1.6,
+            wordBreak: "break-all",
+          }}
+        >
+          {msg.text}
+        </div>
+      ) : null}
+    </Section>
   );
 }
 

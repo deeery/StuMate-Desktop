@@ -85,6 +85,35 @@ export interface AppInfo {
   startTheme: string | null;
 }
 
+/** 当前登录态。**不含任何 token** —— 后端不会把它们发到前端 */
+export interface SyncAccountInfo {
+  email: string;
+  nickname: string;
+  userId: number;
+  cursor: number;
+  lastSyncAt: number;
+  deviceName: string;
+  platform: string;
+}
+
+/** 一轮同步的结果，用于画状态 */
+export interface SyncReport {
+  /** 本次推上去的行数（含墓碑） */
+  pushed: number;
+  /** 服务端给了多少条变更 */
+  pulled: number;
+  /** 真正落库了几行（被 LWW 跳过的不算） */
+  applied: number;
+  cursor: number;
+  /** 本次是否清空本地重拉过 */
+  replaced: boolean;
+  /** 清库前的备份路径；没清库就是 null */
+  backup: string | null;
+  at: number;
+  email: string;
+  nickname: string;
+}
+
 export const api = {
   appInfo: () => invoke<AppInfo>("app_info"),
 
@@ -142,6 +171,17 @@ export const api = {
   backupInspect: (path: string) => invoke<unknown>("backup_inspect", { path }),
   backupImport: (path: string, modules: string[]) =>
     invoke<string>("backup_import", { path, modules }),
+
+  // ── 云同步（v1.7.29）──────────────────────────────────────────
+  syncAccount: () => invoke<SyncAccountInfo | null>("sync_account"),
+  syncLogin: (email: string, password: string) =>
+    invoke<SyncAccountInfo>("sync_login", { email, password }),
+  syncLogout: () => invoke<void>("sync_logout"),
+  /**
+   * 跑一轮同步。`forceAlign` = 刚登录：先问服务端「我这台有没有资格覆盖」，
+   * 没资格就备份后清库重拉（服务端的数据为准）。
+   */
+  syncNow: (forceAlign = false) => invoke<SyncReport>("sync_now", { forceAlign }),
 
   // Obsidian 导出
   /** 选一个 vault 根目录。取消返回 null */

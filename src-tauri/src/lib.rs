@@ -13,6 +13,7 @@ mod fullscreen;
 mod overlay;
 mod splash;
 mod store;
+mod sync;
 mod tray;
 mod vault;
 
@@ -726,6 +727,76 @@ fn tray_status(app: tauri::AppHandle, title: String, detail: String) {
     tray::set_status(&app, &title, &detail);
 }
 
+// ── 云同步（v1.7.29）──────────────────────────────────────────────
+
+/// 设备名：桌面取主机名。服务端只用它给人认（「这台是我的笔记本」），
+/// 不参与任何判重 —— 同一台机器重装系统会得到同一个名字，那也没关系。
+fn device_label() -> String {
+    std::env::var("COMPUTERNAME")
+        .or_else(|_| std::env::var("HOSTNAME"))
+        .unwrap_or_else(|_| "StuMate-Lite".to_string())
+}
+
+/// 服务端 `devices.platform` 字段，只用来在设备列表里区分图标。
+fn platform_label() -> &'static str {
+    "desktop"
+}
+
+/// 当前登录态摘要。**不含任何 token** —— 前端不需要，也不该拿到。
+#[tauri::command]
+fn sync_account(state: State<'_, AppState>) -> Option<Value> {
+    sync::load_account(&state.paths).map(|a| {
+        serde_json::json!({
+            "email": a.email,
+            "nickname": a.nickname,
+            "userId": a.user_id,
+            "cursor": a.cursor,
+            "lastSyncAt": a.last_sync_at,
+            "deviceName": a.device_name,
+            "platform": a.platform
+        })
+    })
+}
+
+/// 登录。成功后凭证落 `account.json`，**不写数据库**（schema v10 冻结）。
+#[tauri::command(async)]
+fn sync_login(state: State<'_, AppState>, email: String, password: String) -> Result<Value, String> {
+    let acc = sync::login(&state.paths, &email, &password, &device_label(), platform_label())?;
+    Ok(serde_json::json!({
+        "email": acc.email,
+        "nickname": acc.nickname,
+        "userId": acc.user_id,
+        "cursor": acc.cursor,
+        "lastSyncAt": acc.last_sync_at,
+        "deviceName": acc.device_name,
+        "platform": acc.platform
+    }))
+}
+
+#[tauri::command(async)]
+fn sync_logout(state: State<'_, AppState>) -> Result<(), String> {
+    sync::logout(&state.paths)
+}
+
+/// 跑一轮同步。
+///
+/// `force_align`：用户刚登录（或主动要求「以服务端为准」）时置 true，
+/// 无条件先问一次服务端「我这台有没有资格覆盖」，没资格就备份后清库重拉。
+///
+/// **必须 `#[tauri::command(async)]`**：同步要发几个网络请求，最长 25 秒超时。
+/// 同步命令默认在主线程跑，会把整个界面卡住（连窗口拖动都停）；
+/// 加 `async` 后 Tauri 把它丢进线程池，主线程不参与。
+/// 也正因为在线程池线程上跑，用 `reqwest::blocking` 是安全的 —— 换成 async
+/// 版本反而要自己管 runtime。
+///
+/// 同步期间 `Db` 的锁被独占（Mutex），但**只在这一轮真正落库的那几百毫秒里**；
+/// 网络往返时不持锁。所以用户中途改课表不会被卡到同步结束；两边撞上的情形
+/// 由 LWW 收场（远端更新时间更大才覆盖，本地更新的下一轮 push 补推）。
+#[tauri::command(async)]
+fn sync_now(state: State<'_, AppState>, force_align: Option<bool>) -> Result<Value, String> {
+    sync::sync_once(&state.db, &state.paths, force_align.unwrap_or(false))
+}
+
 pub fn run() {
     let paths = Paths::resolve();
 
@@ -1020,6 +1091,10 @@ pub fn run() {
             overlay::overlay_hide,
             overlay::overlay_skip,
             overlay::notify_blocked,
+            sync_account,
+            sync_login,
+            sync_logout,
+            sync_now,
         ])
         .run(tauri::generate_context!())
         .expect("Tauri 启动失败");
