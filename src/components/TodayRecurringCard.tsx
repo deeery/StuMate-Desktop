@@ -15,7 +15,7 @@
 
 import { useMemo } from "react";
 import type { PageKey } from "./Chrome";
-import { IconRecurring } from "./Icons";
+import { IconBell } from "./Icons";
 import {
   describeNext,
   describeRule,
@@ -45,7 +45,7 @@ export function TodayRecurringCard({
           「今日截止」用同一套（card-head / card-head-count / card-open-btn）。 */}
       <div className="card-head">
         <div className="card-heading">
-          <span>今日循环</span>
+          <span>今日提醒</span>
           {fires.length > 0 ? (
             <span className="card-head-count">{fires.length}</span>
           ) : null}
@@ -54,7 +54,7 @@ export function TodayRecurringCard({
           type="button"
           className="btn sm card-open-btn"
           onClick={() => onNavigate?.("recurring")}
-          title="打开循环提醒页"
+          title="打开提醒页"
         >
           打开
         </button>
@@ -63,9 +63,9 @@ export function TodayRecurringCard({
       {fires.length === 0 ? (
         <div className="empty today-rec-empty">
           <span className="empty-icon">
-            <IconRecurring size={22} />
+            <IconBell size={22} />
           </span>
-          <span className="empty-title">今天没有循环提醒</span>
+          <span className="empty-title">今天没有提醒</span>
           <span className="empty-hint">
             启用中的规则如果今天还有触发点，会按时间列在这里。
           </span>

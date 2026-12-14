@@ -83,10 +83,12 @@ pub(crate) fn browser_args() -> String {
         .ok()
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| {
-            if std::env::var("STUMATE_LITE_HARDWARE_ACCEL").is_ok() {
-                String::new()
-            } else {
+            // 【临时·帧率调试】默认改为硬件加速（空参数），测完按数据决定是否保留；
+            // 需要回软渲染对照时设 STUMATE_LITE_SOFTWARE_RENDER=1。
+            if std::env::var("STUMATE_LITE_SOFTWARE_RENDER").is_ok() {
                 "--use-angle=swiftshader --disable-gpu-sandbox".to_string()
+            } else {
+                String::new()
             }
         })
 }
@@ -128,6 +130,17 @@ async fn splash_signal(app: tauri::AppHandle, kind: String) {
         state.splash.clone()
     };
     splash::signal(&app, &gate, &kind);
+}
+
+/// 临时帧率调试器的落盘出口（见 src/debug/fps.ts）：把 jank 归因逐行追加到
+/// 数据目录的 `lite-fps.log`。调试器验收结束后，命令与前端模块一起删。
+#[tauri::command(async)]
+fn debug_log(state: State<'_, AppState>, line: String) {
+    use std::io::Write;
+    let path = state.paths.data_dir.join("lite-fps.log");
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = writeln!(f, "{} {}", chrono::Local::now().format("%m-%d %H:%M:%S%.3f"), line);
+    }
 }
 
 // ── 课程表 ────────────────────────────────────────────────────────
@@ -298,6 +311,22 @@ fn note_links_load(state: State<'_, AppState>) -> Value {
 fn note_links_save(state: State<'_, AppState>, links: Vec<Value>) -> Result<(), String> {
     let value = serde_json::to_value(links).map_err(|e| e.to_string())?;
     store::save_note_links(&state.paths, value)
+}
+
+// ── 知识库白板（`boards.json`，Lite 专属旁路存档）──────────────────
+//
+// v1.7.31：每个文件夹一块 Obsidian 式白板，存卡片坐标与连线。
+// 结构只在 `src/model/boardMap.ts` 一处，Rust 整份透传；放应用数据目录、
+// 不进库也不进 DB，理由见 `store::load_boards` 的注释。
+
+#[tauri::command]
+fn board_load(state: State<'_, AppState>) -> Value {
+    store::load_boards(&state.paths)
+}
+
+#[tauri::command]
+fn board_save(state: State<'_, AppState>, boards: Value) -> Result<(), String> {
+    store::save_boards(&state.paths, boards)
 }
 
 // ── 备份 ──────────────────────────────────────────────────────────
@@ -1030,6 +1059,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             app_info,
             splash_signal,
+            debug_log,
             classes_list,
             class_save,
             class_delete,
@@ -1052,6 +1082,8 @@ pub fn run() {
             links_save,
             recurring_load,
             recurring_save,
+            board_load,
+            board_save,
             note_links_load,
             note_links_save,
             backup_export,

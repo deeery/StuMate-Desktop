@@ -70,10 +70,10 @@ export function ReminderBanner({
 
   const isRecurring = Boolean(view.recurringId);
   const overlay = overlayView(view, now);
-  const phase = isRecurring ? "循环提醒" : overlay.phase;
+  const phase = isRecurring ? "提醒" : overlay.phase;
   const timeRange = `${formatClock(view.startMillis)} – ${formatClock(view.endMillis)}`;
   const subtitle = isRecurring
-    ? view.room || "按设定的规律重复提醒"
+    ? view.room || "按设定提醒"
     : view.room
       ? `${timeRange}   ·   ${view.room}`
       : timeRange;

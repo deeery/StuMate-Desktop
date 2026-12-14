@@ -23,6 +23,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PageTopBar, type AppContextValue } from "../App";
 import { Select } from "../components/ui";
+import { ContextMenu } from "../components/ContextMenu";
 import { usePresence } from "../components/Presence";
 import { IconClose, IconEdit, IconNote, IconPlus, IconSearch, IconTrash } from "../components/Icons";
 import type { ClassEntity, NoteEntity, NoteLink } from "../model/types";
@@ -365,6 +366,11 @@ export function NotesPage({
               onEdit={startEdit}
               onDelete={remove}
               onReorder={commitOrder}
+              onClearSelection={() => {
+                // 只收详情：编辑 / 新建里有草稿，一次误点就丢正文不能接受；
+                // 想收它们走面板自己的「取消 / 关闭」按钮。
+                setSelectedId(null);
+              }}
             />
           </div>
 
@@ -467,6 +473,7 @@ function NoteList({
   onEdit,
   onDelete,
   onReorder,
+  onClearSelection,
 }: {
   notes: NoteEntity[];
   all: NoteEntity[];
@@ -477,11 +484,40 @@ function NoteList({
   onEdit: (n: NoteEntity) => void;
   onDelete: (id: number) => void;
   onReorder: (nextFull: NoteEntity[]) => void;
+  /** 点表格空白处（没落在任何一行上）时收起右列详情 */
+  onClearSelection: () => void;
 }) {
   const rowRefs = useRef(new Map<number, HTMLDivElement>());
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [drag, setDrag] = useState<DragState | null>(null);
   const dragRef = useRef<DragState | null>(null);
+  // 行右键菜单（v1.7.31）：与 KnowledgePage 的 .kb-menu 同一套交互语言
+  const [rowMenu, setRowMenu] = useState<{ x: number; y: number; note: NoteEntity } | null>(null);
+  /**
+   * 空白单击收详情（v1.7.31）。
+   *
+   * 判定用 `closest("[data-note-row]")`：落在任何一行上（含行内的把手、色条、
+   * 文字区）都不算空白，行自己的 `onClick` 照常选中；行内按钮已 stopPropagation，
+   * 不会串到这条上。右键菜单（.ctx-menu）虽然 DOM 上挂在这个容器里，但它是
+   * 「点别处关菜单」的浮层，菜单项的点击不该顺手把详情收掉。
+   *
+   * 拖选文本不误清：click 只在「按下与松开落在同一处」时才该算数，所以按下时
+   * 记住落点是不是空白（`blankDown`），从行里按下去拖到空白松手的选字手势不算；
+   * 再兜一层非空选区 —— 真框住了字的释放一律不动详情。
+   */
+  const blankDown = useRef(false);
+  const onBlankMouseDown = (e: React.MouseEvent) => {
+    const t = e.target as HTMLElement;
+    blankDown.current = !t.closest("[data-note-row], .ctx-menu");
+  };
+  const onBlankClick = (e: React.MouseEvent) => {
+    if (!blankDown.current) return;
+    const t = e.target as HTMLElement;
+    if (t.closest("[data-note-row], .ctx-menu")) return;
+    if (t.closest("input, textarea, select")) return;
+    if (window.getSelection()?.toString()) return;
+    onClearSelection();
+  };
 
   const measure = () => {
     const heights = notes.map((n) => rowRefs.current.get(n.id)?.getBoundingClientRect().height ?? 40);
@@ -552,6 +588,8 @@ function NoteList({
   return (
     <div
       ref={scrollRef}
+      onMouseDown={onBlankMouseDown}
+      onClick={onBlankClick}
       style={{
         flex: 1,
         minHeight: 0,
@@ -586,6 +624,7 @@ function NoteList({
         return (
           <div
             key={note.id}
+            data-note-row
             ref={(el) => {
               if (el) rowRefs.current.set(note.id, el);
               else rowRefs.current.delete(note.id);
@@ -612,6 +651,11 @@ function NoteList({
               className={`note-row${sel ? " on" : ""}`}
               onClick={() => onSelect(note)}
               onDoubleClick={() => onEdit(note)}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setRowMenu({ x: e.clientX, y: e.clientY, note });
+              }}
               style={{
                 display: "flex",
                 alignItems: "stretch",
@@ -751,6 +795,25 @@ function NoteList({
           </div>
         );
       })}
+
+      {rowMenu ? (
+        <ContextMenu
+          x={rowMenu.x}
+          y={rowMenu.y}
+          onClose={() => setRowMenu(null)}
+          items={[
+            { label: "编辑便签", onClick: () => onEdit(rowMenu.note) },
+            {
+              label: "复制内容",
+              onClick: () =>
+                void navigator.clipboard
+                  .writeText(rowMenu.note.content)
+                  .catch(() => {}),
+            },
+            { label: "删除便签", danger: true, onClick: () => onDelete(rowMenu.note.id) },
+          ]}
+        />
+      ) : null}
     </div>
   );
 }
@@ -1068,7 +1131,7 @@ function NoteEditorPanel({
           onChange={(classId) => setLinkDraft((l) => ({ ...l, classId }))}
         />
 
-        <PanelLabel top>关联循环提醒</PanelLabel>
+        <PanelLabel top>关联提醒</PanelLabel>
         <Select<string>
           value={linkDraft.ruleId}
           options={[

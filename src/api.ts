@@ -18,6 +18,7 @@ import type {
 } from "./model/types";
 import { mindNodeFromDisk, mindNodeToDisk } from "./model/mindMap";
 import type { MindNodeWire } from "./model/mindMap";
+import type { BoardStore } from "./model/boardMap";
 import type { ReminderAlert } from "./model/reminder";
 import type { RecurringItem } from "./model/recurring";
 
@@ -120,6 +121,9 @@ export const api = {
   /** 启动窗「主窗口就绪」票：装载成功或失败都要投，见 src-tauri/src/splash.rs */
   splashDone: () => invoke<void>("splash_signal", { kind: "main" }),
 
+  /** 临时帧率调试器落盘（src/debug/fps.ts）——调试器验收后与命令一起删 */
+  debugLog: (line: string) => invoke<void>("debug_log", { line }),
+
   // 课程表
   classes: () => invoke<ClassEntity[]>("classes_list"),
   saveClass: (entity: ClassEntity) => invoke<ClassEntity>("class_save", { entity }),
@@ -154,11 +158,19 @@ export const api = {
   linksLoad: () => invoke<{ version: number; links: LinkRef[] }>("links_load"),
   linksSave: (links: LinkRef[]) => invoke<void>("links_save", { links }),
 
-  // 循环提醒（recurring.json，Lite 专属旁路存档）
+  // 提醒（recurring.json，Lite 专属旁路存档）
+  // Rust 把每条 item 当 serde_json::Value 原样透传，前端新增的可选字段
+  //（courseId / autoDelete）与未知字段都能原样存取，旧存档没有这些键也不报错
   recurringLoad: () =>
     invoke<{ version: number; items: RecurringItem[] }>("recurring_load"),
   /** 整份写回。规则模型只有前端一份，Rust 不解析字段 */
   recurringSave: (items: RecurringItem[]) => invoke<void>("recurring_save", { items }),
+
+  // 知识库白板（boards.json，Lite 专属旁路存档；结构见 model/boardMap.ts）
+  boardLoad: () =>
+    invoke<{ version: number; boards: Record<string, unknown> }>("board_load"),
+  /** 整份写回。布局模型只有前端一份，Rust 整份透传 */
+  boardSave: (boards: BoardStore) => invoke<void>("board_save", { boards }),
 
   // 便签 ↔ 课程 / 循环提醒关联（note_links.json，Lite 专属旁路存档）
   noteLinksLoad: () =>

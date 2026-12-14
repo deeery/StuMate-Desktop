@@ -38,7 +38,7 @@ import {
   zebraBands,
   type Span,
 } from "../model/timeAxis";
-import { currentWeek, mondayOf, weekContains, weekStart } from "../model/weekSchedule";
+import { WEEK_MILLIS, currentWeek, mondayOf, weekContains, weekStart } from "../model/weekSchedule";
 import { DAY_NAMES, dateOf } from "../model/today";
 import { classColorOf } from "../model/classColor";
 import { notesByClass, notesOfClass, notesOfRule } from "../model/noteLinks";
@@ -72,13 +72,6 @@ import { api, errorText } from "../api";
 const DAY_CN = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
 
 const DAY_OPTIONS = DAY_NAMES.map((d, i) => ({ value: d, label: DAY_CN[i] }));
-
-/** 毫秒 → `<input type="date">` 要的 `YYYY-MM-DD`（本地时区，不走 UTC，否则会差一天）。 */
-function toDateInput(ms: number): string {
-  const d = new Date(ms);
-  const p = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
-}
 
 export function WeekPage({
   ctx,
@@ -125,7 +118,8 @@ export function WeekPage({
   const [gridHeight, setGridHeight] = useState(640);
   // 「校准周数」对话框：原版把这个入口放在页面顶栏，不再塞一条常驻提示条
   const [calOpen, setCalOpen] = useState(false);
-  const [calDate, setCalDate] = useState("");
+  /** 校准输入的是「本周为第几周」（1..60），不再是第 1 周的周一 */
+  const [calWeek, setCalWeek] = useState("");
 
   // 当前周的周一 00:00（未校准时以"本周"为第 1 周）
   const weekMonday = week1Monday ? weekStart(week1Monday, week) : mondayOf(Date.now());
@@ -422,7 +416,7 @@ export function WeekPage({
         <button
           className="btn"
           onClick={() => {
-            setCalDate(toDateInput(week1Monday || mondayOf(Date.now())));
+            setCalWeek(String(currentWeek(week1Monday) ?? 1));
             setCalOpen(true);
           }}
         >
@@ -470,7 +464,7 @@ export function WeekPage({
 
         {!week1Monday ? (
           <div className="week-hint">
-            还没有校准第 1 周的周一，课表暂时不按周次过滤。
+            还没有校准周次，课表暂时不按周次过滤。
             <button
               className="btn ghost"
               onClick={() => void ctx.setPref("week1Monday", mondayOf(Date.now()))}
@@ -561,8 +555,16 @@ export function WeekPage({
               ref={setGridRef}
               style={{ flex: 1, minHeight: 0, display: "flex", position: "relative", overflow: "hidden" }}
               onClick={(e) => {
-                // 点空白处取消选中
-                if (e.target === e.currentTarget) {
+                // 点空白处取消选中。网格里铺满列容器、斑马纹、刻度这些子层，
+                // target 几乎永远不是容器本身（旧的 `target === currentTarget`
+                // 判定等于永远不触发），所以按「没落在可点的东西上」判：
+                // 课程块、循环提醒标记及其悬停浮层、右键菜单除外。
+                const el = e.target as HTMLElement;
+                if (
+                  !el.closest(
+                    ".week-block, .rec-fire-mark, .rec-fire-tip, .ctx-menu, .kb-menu",
+                  )
+                ) {
                   setSelectedId(null);
                   setSelectedFire(null);
                 }
@@ -680,7 +682,10 @@ export function WeekPage({
                           }}
                           onDoubleClick={(e) => {
                             e.stopPropagation();
-                            setEditing(p.cls);
+                            // v1.7.31：双击从「弹编辑框」改成「进课程空间」——
+                            // 高频动作是去看这门课攒下的东西，编辑交给右键菜单
+                            // 和详情栏的「编辑」按钮，两者各管一头。
+                            ctx.openCourse(p.cls.id);
                           }}
                           onContextMenu={(e) => {
                             e.preventDefault();
@@ -707,8 +712,8 @@ export function WeekPage({
                             // 选中时边框就只能硬切。
                           } as CSSProperties}
                         >
-                          {/* 左侧色条：跟随块高（上下各留 4px），不是固定长度的小短杠。
-                              它是「这一节课的身份标识」，扫一列时靠它把同一节连起来 */}
+                          {/* 左侧色条：跟随块高（上下各留 4px）。
+                              v1.7.31：改用主题色 —— 身份区分交给洗色底，竖条统一 accent。 */}
                           <span
                             aria-hidden
                             style={{
@@ -718,7 +723,7 @@ export function WeekPage({
                               bottom: 4,
                               width: 3,
                               borderRadius: 1.5,
-                              background: barColor,
+                              background: "var(--accent)",
                             }}
                           />
                           <span
@@ -833,6 +838,7 @@ export function WeekPage({
               setSelectedId(c.id);
             }}
             onEdit={setEditing}
+            onOpenCourse={(c) => ctx.openCourse(c.id)}
             onOpenFire={(fire, dayIndex) => {
               setSelectedId(null);
               // 列表里一天一行，不画跨天连线，选中就是「这一天的这一次」
@@ -898,6 +904,7 @@ export function WeekPage({
         <RuleDialog
           leaving={rulePresence.leaving}
           draft={shownRule}
+          courses={ctx.classes}
           patch={(p) => setRuleDraft((d) => (d ? { ...d, ...p } : d))}
           onClose={() => setRuleDraft(null)}
           onSave={() => void saveRule()}
@@ -908,7 +915,7 @@ export function WeekPage({
         <Dialog
           leaving={calPresence.leaving}
           title="校准周数"
-          subtitle="指定第 1 周的周一，课表按它推算今天是第几周"
+          subtitle="填本周是第几周，课表按它推算每节课落在哪一周"
           onClose={() => setCalOpen(false)}
           actions={
             <>
@@ -917,17 +924,18 @@ export function WeekPage({
               </button>
               <button
                 className="btn primary"
-                disabled={!calDate}
+                disabled={!calWeek.trim() || Number(calWeek) < 1 || Number(calWeek) > 60}
                 onClick={() => {
-                  const millis = new Date(`${calDate}T00:00:00`).getTime();
-                  if (!Number.isFinite(millis)) return;
-                  const monday = mondayOf(millis);
+                  const n = Number.parseInt(calWeek, 10);
+                  if (!Number.isFinite(n) || n < 1 || n > 60) return;
+                  // 反推第 1 周的周一：本周周一往回退 n-1 周。存储仍是 week1Monday，
+                  // 下游（周次过滤、区间显示、提醒）一行不用动。
+                  const monday = mondayOf(Date.now()) - (n - 1) * WEEK_MILLIS;
                   void ctx.setPref("week1Monday", monday);
-                  // 校准时通常是想回到「本周」，所以顺手把视图跳到当前周 ——
-                  // 否则校准完停在原来那一周，看不出校准生效了。
-                  setWeek(currentWeek(monday) ?? 1);
+                  // 校准完顺手跳回本周，看得见校准生效。
+                  setWeek(n);
                   setCalOpen(false);
-                  ctx.toast("已校准周数");
+                  ctx.toast(`已校准：本周为第 ${n} 周`);
                 }}
               >
                 保存
@@ -935,12 +943,14 @@ export function WeekPage({
             </>
           }
         >
-          <Field label="第 1 周的周一" hint="不校准时课表不按周次过滤（所有周都显示）">
+          <Field label="本周为第几周" hint="填 1–60；不校准时课表不按周次过滤（所有周都显示）">
             <input
               className="input"
-              type="date"
-              value={calDate}
-              onChange={(e) => setCalDate(e.target.value)}
+              type="number"
+              min={1}
+              max={60}
+              value={calWeek}
+              onChange={(e) => setCalWeek(e.target.value)}
             />
           </Field>
         </Dialog>
@@ -959,7 +969,8 @@ export function WeekPage({
  * 分别是「课程信息」和「本周统计」，中间 12px 缝。为什么不做成一张长卡：
  * 统计是页面级信息，和某一节课无关，粘在同一张卡里会让「这条属于谁」说不清。
  *
- * 和 1.6.x 的分工一致：**单击课程块看这里，双击才进编辑**。
+ * 和 1.6.x 的分工一致：**单击课程块看这里，双击进课程空间**（编辑走右键菜单
+ * 或本面板的「编辑」按钮）。
  */
 function ClassDetailPanel({
   cls,
@@ -1056,7 +1067,7 @@ function ClassDetailPanel({
           操作提示
         </div>
         <div style={{ fontSize: 12, marginTop: 6, color: "var(--on-surface-variant)", lineHeight: 1.6 }}>
-          单击课程块查看详情，双击直接编辑。
+          单击课程块查看详情，双击进入课程空间。
         </div>
       </div>
       </div>
@@ -1109,7 +1120,7 @@ function RecurringDetailPanel({
   return (
     <aside
       className={`week-detail${leaving ? " leaving" : ""}${enter ? "" : " no-enter"}`}
-      aria-label="循环提醒详情"
+      aria-label="提醒详情"
     >
       <div className="week-detail-inner">
         <div className="card" style={{ padding: 16 }}>
@@ -1146,7 +1157,7 @@ function RecurringDetailPanel({
               label="状态"
               value={past ? "这一次已经过去" : describeNext(upcomingFireAt(item, now), now)}
             />
-            <DetailRow label="类型" value="循环提醒" />
+            <DetailRow label="类型" value="提醒" />
           </dl>
 
           {item.body ? (
@@ -1193,8 +1204,8 @@ function RecurringDetailPanel({
         <div className="card" style={{ padding: 16 }}>
           <div className="detail-section-label">说明</div>
           <div style={{ fontSize: 12, marginTop: 6, color: "var(--on-surface-variant)", lineHeight: 1.6 }}>
-            循环提醒只保存在本机 Lite：错过的不补弹，下一次始终按原相位触发。
-            启停与「立即试一次」在侧栏「循环提醒」页。
+            提醒只保存在本机 Lite：错过的不补弹，下一次始终按原相位触发。
+            启停与「立即试一次」在侧栏「提醒」页。
           </div>
         </div>
       </div>
@@ -1238,7 +1249,7 @@ function LinkedNotesCard({
         <div
           style={{ fontSize: 12, marginTop: 6, color: "var(--on-surface-faint)", lineHeight: 1.6 }}
         >
-          还没有便签挂在这里。在便签编辑面板里选「关联课程 / 关联循环提醒」即可。
+          还没有便签挂在这里。在便签编辑面板里选「关联课程 / 关联提醒」即可。
         </div>
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: 2, marginTop: 6 }}>
@@ -1327,6 +1338,7 @@ function ListView({
   now,
   onSelect,
   onEdit,
+  onOpenCourse,
   onOpenFire,
 }: {
   weekClasses: ClassEntity[];
@@ -1338,6 +1350,8 @@ function ListView({
   now: number;
   onSelect: (c: ClassEntity) => void;
   onEdit: (c: ClassEntity) => void;
+  /** v1.7.31：双击与网格视图同款手势 —— 进课程空间，编辑留给右键 */
+  onOpenCourse: (c: ClassEntity) => void;
   onOpenFire: (fire: DayRecurringFire, dayIndex: number) => void;
 }) {
   // 列表视图同一套悬停卡（v1.7.30）：行尾那三个色点和网格里的点是同一个语义，
@@ -1368,9 +1382,9 @@ function ListView({
             {list.map((c) => (
               <button
                 key={c.id}
-                // 与表格视图同一套手势：单击选中、双击编辑
+                // 与表格视图同一套手势：单击选中、双击进课程空间
                 onClick={() => onSelect(c)}
-                onDoubleClick={() => onEdit(c)}
+                onDoubleClick={() => onOpenCourse(c)}
                 style={{
                   display: "flex",
                   alignItems: "center",

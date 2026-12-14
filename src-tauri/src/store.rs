@@ -29,6 +29,7 @@ pub struct Paths {
     pub links: PathBuf,
     pub recurring: PathBuf,
     pub note_links: PathBuf,
+    pub boards: PathBuf,
 }
 
 impl Paths {
@@ -48,6 +49,7 @@ impl Paths {
             links: data_dir.join("knowledge_links.json"),
             recurring: data_dir.join("recurring.json"),
             note_links: data_dir.join("note_links.json"),
+            boards: data_dir.join("boards.json"),
             data_dir,
         }
     }
@@ -242,6 +244,27 @@ pub fn save_note_links(paths: &Paths, links: Value) -> Result<(), String> {
     write_json_atomic(&paths.note_links, &payload)
 }
 
+/// 知识库白板（v1.7.31）：每个文件夹一块白板，存卡片位置与连线。
+///
+/// 结构只在 `src/model/boardMap.ts` 一处，Rust 整份 `Value` 透传 ——
+/// 和 recurring / note_links 同一策略，以后加字段不用两端同步改。
+/// **刻意放应用数据目录而不是库里**：白板排布是「这台机器上的视图偏好」，
+/// 不是知识本身；写进库目录会让 Obsidian / 网盘里多出一堆私有文件。
+/// 坏档当空档但不删原文件（与 mindmap / recurring 同一策略）。
+pub fn load_boards(paths: &Paths) -> Value {
+    match read_json(&paths.boards) {
+        Some(Value::Object(o)) if o.get("boards").map(|v| v.is_object()).unwrap_or(false) => {
+            Value::Object(o)
+        }
+        _ => serde_json::json!({ "version": 1, "boards": {} }),
+    }
+}
+
+pub fn save_boards(paths: &Paths, boards: Value) -> Result<(), String> {
+    let payload = serde_json::json!({ "version": 1, "boards": boards });
+    write_json_atomic(&paths.boards, &payload)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -259,6 +282,7 @@ mod tests {
             links: dir.join("knowledge_links.json"),
             recurring: dir.join("recurring.json"),
             note_links: dir.join("note_links.json"),
+            boards: dir.join("boards.json"),
         }
     }
 
@@ -294,6 +318,30 @@ mod tests {
         assert_eq!(loaded["version"], 1);
         assert_eq!(loaded["items"], items);
         assert_eq!(loaded["items"][0]["rule"]["kind"], "interval");
+        let _ = std::fs::remove_dir_all(&p.data_dir);
+    }
+
+    #[test]
+    fn boards_roundtrip_and_corrupt_file_preserved() {
+        let p = temp_paths("boards");
+        // 没有文件时给空表，而不是让前端拿到 null
+        assert_eq!(load_boards(&p)["boards"].as_object().unwrap().len(), 0);
+
+        let boards = serde_json::json!({
+            "数学": { "cards": { "第一章.md": { "x": 40, "y": 20 } },
+                      "edges": [ { "id": "e1", "from": "第一章.md", "to": "第二章.md" } ] }
+        });
+        save_boards(&p, boards.clone()).unwrap();
+        let loaded = load_boards(&p);
+        assert_eq!(loaded["version"], 1);
+        assert_eq!(loaded["boards"], boards);
+        assert!(!p.data_dir.join("boards.json.tmp").exists());
+
+        // 坏档当空档但保留原文件（与 recurring 同一策略）
+        std::fs::write(&p.boards, "{ 坏了").unwrap();
+        let loaded = load_boards(&p);
+        assert_eq!(loaded["boards"].as_object().unwrap().len(), 0);
+        assert!(p.boards.is_file(), "坏档不能被静默覆盖掉");
         let _ = std::fs::remove_dir_all(&p.data_dir);
     }
 

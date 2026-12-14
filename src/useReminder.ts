@@ -28,6 +28,7 @@ import { api, onRecurringSkip } from "./api";
 import { decideReminder, reminderModeOf, type ReminderAlert } from "./model/reminder";
 import {
   planRecurring,
+  pruneExpired,
   recurringAlert,
   skipOnce,
   type RecurringFireAtUpdate,
@@ -87,7 +88,7 @@ export function useReminder(
         try {
           await latest.current.saveRecurring(next);
         } catch (err) {
-          toast(`循环提醒保存失败：${String(err)}`, "error");
+          toast(`提醒保存失败：${String(err)}`, "error");
         }
       });
       return writeChain.current;
@@ -95,19 +96,34 @@ export function useReminder(
     [toast],
   );
 
+  /**
+   * 把一轮相位更新落盘，并顺手做「结束后自动删除」的清理（v1.7.31）。
+   *
+   * prune 放在**同一个 commit** 里而不是单独一笔：updater 串行执行、整份写回，
+   * 拆成两笔时第二笔基于的 rulesRef 可能又被「跳过本次」插队改过，剪掉的规则
+   * 会借旧快照还魂。commit 最终调的就是 App 的 `saveRecurring`
+   * （api.recurringSave + setRecurring），所以剪完的列表自动同时落到
+   * recurring.json 与 React state —— 不需要在 App.tsx 里加任何通道。
+   */
   const applyUpdates = useCallback(
-    (updates: RecurringFireAtUpdate[]) =>
+    (updates: RecurringFireAtUpdate[], now: number) =>
       commit((items) => {
-        if (updates.length === 0) return items;
-        const byId = new Map(updates.map((u) => [u.id, u.lastFiredAt]));
-        let changed = false;
-        const next = items.map((it) => {
-          const value = byId.get(it.id);
-          if (value === undefined || value === it.lastFiredAt) return it;
-          changed = true;
-          return { ...it, lastFiredAt: value };
-        });
-        return changed ? next : items;
+        let next = items;
+        if (updates.length > 0) {
+          const byId = new Map(updates.map((u) => [u.id, u.lastFiredAt]));
+          let changed = false;
+          next = items.map((it) => {
+            const value = byId.get(it.id);
+            if (value === undefined || value === it.lastFiredAt) return it;
+            changed = true;
+            return { ...it, lastFiredAt: value };
+          });
+          if (!changed) next = items;
+        }
+        // 相位快进完成后再剪：once 刚触发的这一拍 lastFiredAt 已经写到 at，
+        // pruneExpired 判「已过期」时看到的是终态，不会漏删也不会误删未触发的
+        const pruned = pruneExpired(next, now);
+        return pruned.removedIds.length > 0 ? pruned.kept : next;
       }),
     [commit],
   );
@@ -170,7 +186,10 @@ export function useReminder(
       // ② 循环提醒判定：无论这一拍有没有上课提醒都要跑，因为「让位」的
       //    那一条也必须快进一个周期，否则下一拍会补弹回来。
       const plan = planRecurring(rulesRef.current, now, prevCheckAt);
-      if (plan.updates.length > 0) void applyUpdates(plan.updates);
+      // 无条件走一次 commit：没有相位更新也要给 pruneExpired 一次落盘机会 ——
+      // 结束日期过线的那个 30 秒里可能恰好没有任何待快进的相位点。
+      // updater 里「无变化返回原数组」的短路保证平时不会产生多余写盘。
+      void applyUpdates(plan.updates, now);
 
       const classAlert = decision.alert;
       if (classAlert) {
@@ -191,7 +210,7 @@ export function useReminder(
       const { item } = plan.fire;
       await present(
         recurringAlert(item, now),
-        `循环提醒：${item.title}`,
+        `提醒：${item.title}`,
         item.body || "StuMate Lite",
         p,
       );

@@ -2,6 +2,7 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
 import { OverlayApp } from "./OverlayApp";
+import { initFpsDebug } from "./debug/fps";
 import "./styles/app.css";
 
 /**
@@ -29,3 +30,18 @@ if (isOverlay) {
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>{isOverlay ? <OverlayApp /> : <App />}</React.StrictMode>,
 );
+
+// 临时帧率调试器（F8 开关，见 src/debug/fps.ts）——只挂主窗口，浮窗不测。
+if (!isOverlay) initFpsDebug();
+
+// 分场景右键策略（v1.7.31）：
+//   · 可编辑控件（输入框/文本域）→ 保留原生菜单——剪切/复制/粘贴只有
+//     WebView2 原生菜单能完整提供（脚本粘贴会被权限卡住）；
+//   · 其余区域 → preventDefault，交给场景自己的菜单
+//     （知识库 .kb-menu / 便签行 .ctx-menu / 课格右键直进编辑），
+//     WebView2 原生菜单（刷新/检查/拼写建议）混进来只会破坏一致性。
+document.addEventListener("contextmenu", (e) => {
+  const t = e.target as HTMLElement | null;
+  if (t?.closest("input, textarea, [contenteditable='true'], [contenteditable='']")) return;
+  e.preventDefault();
+});

@@ -22,12 +22,12 @@ import { useEffect, useState, type ComponentType } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { StuMateMark } from "./StuMateMark";
 import {
+  IconBell,
   IconClose,
   IconKnowledge,
   IconMaximize,
   IconMinus,
   IconNote,
-  IconRecurring,
   IconRestore,
   IconSettings,
   IconSidebar,
@@ -35,7 +35,19 @@ import {
   IconWeek,
 } from "./Icons";
 
-export type PageKey = "today" | "week" | "notes" | "knowledge" | "recurring" | "settings";
+/**
+ * 页键。v1.7.31 加 `"course"`：课程空间页不是侧栏项（不进 NAV），
+ * 但 App 的切页 state / `?page=` 分发 / Ctrl 快捷键都以 PageKey 为准，
+ * 缺了它那边编译不过 —— NAV 不加对应项，侧栏看不到它。
+ */
+export type PageKey =
+  | "today"
+  | "week"
+  | "notes"
+  | "knowledge"
+  | "recurring"
+  | "settings"
+  | "course";
 
 interface IconProps {
   size?: number;
@@ -61,7 +73,7 @@ export const NAV: {
   { key: "week", label: "课表", icon: IconWeek },
   { key: "notes", label: "便签", icon: IconNote },
   { key: "knowledge", label: "知识库", icon: IconKnowledge, experimental: true },
-  { key: "recurring", label: "循环提醒", icon: IconRecurring },
+  { key: "recurring", label: "提醒", icon: IconBell },
   { key: "settings", label: "设置", icon: IconSettings },
 ];
 

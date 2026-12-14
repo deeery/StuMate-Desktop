@@ -140,7 +140,7 @@ function FireBadge({
         style={style}
         tabIndex={0}
         role={onOpen ? "button" : undefined}
-        aria-label={`循环提醒 ${clockOfDay(fire.fireAt)}：${fire.item.title}`}
+        aria-label={`提醒 ${clockOfDay(fire.fireAt)}：${fire.item.title}`}
         onMouseEnter={(e) => show(e.target as HTMLElement)}
         onMouseLeave={hide}
         onFocus={(e) => show(e.currentTarget)}
@@ -259,7 +259,7 @@ export function RecurringTimeline({ items }: { items: RecurringItem[] }) {
 
       {fires.length === 0 ? (
         <div className="empty rec-timeline-empty">
-          今天没有循环提醒
+          今天没有提醒
           <span className="rec-timeline-empty-hint">启用中的规则如果今天还有触发点，会按时刻标在这里。</span>
         </div>
       ) : (

@@ -5,9 +5,15 @@
  * 它们和「当前打开的笔记」「未保存的正文」是同一份状态，分散在两个组件里
  * 必然出现「树已经改名了、编辑器还指着旧路径」这种对不上的情况。
  * 这个文件只负责把树画出来，以及把点击翻译成回调。
+ *
+ * v1.7.31 起「每个文件夹都是一块白板」，交互随之翻转：**单击文件夹行 = 进白板**
+ * （与「双击 canvas 文件」的旧肌肉记忆相比，单击直达少一步，而且白板取代了
+ * 「展开看子文件」成为文件夹的主要用法）；展开/收起收拢到行首的小箭头上，
+ * 箭头是独立的按钮目标并 stopPropagation —— 命中区小但专职，误触率反而低。
+ * 笔记行单击打开不变；双击不再绑行为（旧的双击进白板已由单击接管）。
  */
 
-import { IconChevronDown, IconChevronRight, IconFile, IconFolder } from "./Icons";
+import { IconBoard, IconChevronDown, IconChevronRight, IconFile } from "./Icons";
 import type { TreeNode } from "../model/vaultTree";
 
 const INDENT = 12;
@@ -20,6 +26,7 @@ export function VaultTree({
   renaming,
   onToggle,
   onOpen,
+  onOpenBoard,
   onMenu,
   onRenameChange,
   onRenameCommit,
@@ -31,6 +38,7 @@ export function VaultTree({
   renaming: { path: string; value: string } | null;
   onToggle: (path: string) => void;
   onOpen: (path: string) => void;
+  onOpenBoard: (folderPath: string) => void;
   onMenu: (e: React.MouseEvent, node: TreeNode) => void;
   onRenameChange: (value: string) => void;
   onRenameCommit: () => void;
@@ -60,20 +68,28 @@ export function VaultTree({
           key={node.path}
           className={`kb-row${current === node.path ? " on" : ""}`}
           style={{ paddingLeft: BASE_PAD + depth * INDENT }}
-          onClick={() => (isFolder ? onToggle(node.path) : onOpen(node.path))}
+          onClick={() => (isFolder ? onOpenBoard(node.path) : onOpen(node.path))}
           onContextMenu={(e) => onMenu(e, node)}
-          title={node.path}
+          title={isFolder ? `${node.path} —— 单击打开白板` : node.path}
         >
-          <span className="kb-caret">
-            {isFolder ? (
-              isCollapsed ? (
-                <IconChevronRight size={12} />
-              ) : (
-                <IconChevronDown size={12} />
-              )
-            ) : null}
-          </span>
-          <span className="kb-glyph">{isFolder ? <IconFolder size={14} /> : <IconFile size={14} />}</span>
+          {isFolder ? (
+            <button
+              type="button"
+              className="kb-caret"
+              title={isCollapsed ? "展开" : "收起"}
+              aria-expanded={!isCollapsed}
+              onClick={(e) => {
+                // 箭头自己管展开/收起，别让点击再冒到行上（行 = 进白板）
+                e.stopPropagation();
+                onToggle(node.path);
+              }}
+            >
+              {isCollapsed ? <IconChevronRight size={12} /> : <IconChevronDown size={12} />}
+            </button>
+          ) : (
+            <span className="kb-caret" />
+          )}
+          <span className="kb-glyph">{isFolder ? <IconBoard size={14} /> : <IconFile size={14} />}</span>
           {isRenaming ? (
             <input
               className="kb-rename"

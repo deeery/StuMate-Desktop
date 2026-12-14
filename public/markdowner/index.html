@@ -35,6 +35,15 @@
   }
 })();
 </script>
+<!-- 分场景右键：编辑器（textarea/contenteditable）保留原生菜单——剪切/复制/粘贴
+     只有原生菜单能完整提供；其余界面原生菜单没有意义，禁用。 -->
+<script>
+document.addEventListener('contextmenu', function (e) {
+  var t = e.target;
+  if (t && t.closest && t.closest('textarea, input, [contenteditable="true"], [contenteditable=""]')) return;
+  e.preventDefault();
+});
+</script>
 </head>
 
 <body>

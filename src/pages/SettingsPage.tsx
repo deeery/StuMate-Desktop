@@ -25,7 +25,7 @@ const MODULE_LABELS: Record<string, string> = {
   notes: "便签",
   knowledge: "知识库",
   settings: "设置",
-  recurring: "循环提醒",
+  recurring: "提醒",
 };
 
 /** 数据库里存英文星期名，界面上显示中文 */
@@ -239,6 +239,14 @@ export function SettingsPage({
             checked={prefs.weekGrid}
             onChange={(v) => void ctx.setPref("weekGrid", v)}
           />
+          {/* v1.7.31：色彩简化。落点是 <html> 上的 data-plain-colors（App.tsx 挂），
+              CSS 据此覆盖课程身份色那组变量；这里只管存偏好。 */}
+          <Toggle
+            label="色彩简化"
+            hint="每门课不再各用一种颜色：菜单栏图标与课程块统一为亮白，主题色与状态色（截止红等）保持不变"
+            checked={prefs.plainColors === true}
+            onChange={(v) => void ctx.setPref("plainColors", v)}
+          />
         </Section>
 
         <Section title="提醒">
@@ -294,7 +302,7 @@ export function SettingsPage({
           </Row>
           {/* v1.7.16：循环提醒升为侧栏一级页，这里只留指路入口 ——
               规则列表不再在设置页渲染第二遍（两处同时写会互相刷新）。 */}
-          <Row label="循环提醒" hint="规则管理已移到侧栏「循环提醒」页">
+          <Row label="提醒" hint="规则管理已移到侧栏「提醒」页">
             <button className="btn" onClick={() => onNavigate?.("recurring")}>
               打开
             </button>
@@ -336,27 +344,27 @@ export function SettingsPage({
 
         <Section title="周次校准">
           <Row
-            label="第 1 周的周一"
-            hint="不校准时课表不按周次过滤（所有周都显示）"
+            label="本周为第几周"
+            hint="填 1–60；不校准时课表不按周次过滤（所有周都显示）"
           >
             <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
               <input
                 className="input"
-                type="date"
-                value={prefs.week1Monday ? toDateInput(prefs.week1Monday) : ""}
+                type="number"
+                min={1}
+                max={60}
+                value={prefs.week1Monday ? String(currentWeek(prefs.week1Monday) ?? "") : ""}
                 onChange={(e) => {
-                  const v = e.target.value;
-                  if (!v) return;
-                  const millis = new Date(`${v}T00:00:00`).getTime();
-                  if (Number.isFinite(millis)) void setNumber("week1Monday", mondayOf(millis));
+                  const n = Number.parseInt(e.target.value, 10);
+                  if (!Number.isFinite(n) || n < 1 || n > 60) return;
+                  // 存储仍是 week1Monday（第 1 周的周一），由「本周为第 n 周」反推：
+                  // 本周周一往回退 n-1 周。下游的周次换算一行不用动。
+                  void setNumber(
+                    "week1Monday",
+                    mondayOf(Date.now()) - (n - 1) * 7 * 24 * 60 * 60 * 1000,
+                  );
                 }}
               />
-              <button
-                className="btn"
-                onClick={() => void setNumber("week1Monday", mondayOf(Date.now()))}
-              >
-                以本周为第 1 周
-              </button>
               {prefs.week1Monday ? (
                 <button className="btn ghost" onClick={() => void setNumber("week1Monday", 0)}>
                   清除
@@ -718,7 +726,7 @@ function AccountSection({ ctx }: { ctx: AppContextValue }) {
             }}
           >
             没有账号？注册需要邀请码，在 deeer.online 的 StuMate 页面开一个。
-            本期只同步课表与便签；知识库、循环提醒、导图、附件仍走导出 / 导入备份。
+            本期只同步课表与便签；知识库、提醒、导图、附件仍走导出 / 导入备份。
           </div>
         </>
       )}
@@ -1015,8 +1023,3 @@ async function clearAll(ctx: AppContextValue) {  if (!window.confirm("确定清�
   }
 }
 
-function toDateInput(millis: number): string {
-  const d = new Date(millis);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-}

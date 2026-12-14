@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import {
   CATCH_UP_LIMIT_MS,
   dateInputToMillis,
+  defaultRule,
   describeNext,
   describeRule,
   firesOnDay,
@@ -16,6 +17,7 @@ import {
   nextFireAt,
   normalizeRule,
   planRecurring,
+  pruneExpired,
   ruleModeOf,
   skipOnce,
   startOfDay,
@@ -412,5 +414,120 @@ describe("firesOnDay · past 只在「今天」判定", () => {
     expect(all.map((f) => f[0].past)).toEqual([
       false, false, false, false, false, false, true,
     ]);
+  });
+});
+
+/**
+ * v1.7.31「本次」：一次性提醒。相位就是 at 本身，与另外三类共用
+ * planRecurring 的全部口径 —— 触发一次后 upcomingFireAt 为 null，
+ * 自然从今日卡、时间线、课表标记里消失。
+ */
+describe("once · 一次性规律", () => {
+  const fireAt = clock(10, 30);
+
+  it("nextFireAt / lastFireAtOrBefore：at 之前排 at，过了就没有", () => {
+    const rule: RecurringRule = { kind: "once", at: fireAt };
+    expect(nextFireAt(rule, clock(10))).toBe(fireAt);
+    expect(nextFireAt(rule, clock(10, 30))).toBeNull();
+    expect(nextFireAt(rule, clock(11))).toBeNull();
+    expect(lastFireAtOrBefore(rule, clock(10))).toBeNull();
+    expect(lastFireAtOrBefore(rule, fireAt)).toBe(fireAt);
+    expect(lastFireAtOrBefore(rule, clock(11))).toBe(fireAt);
+  });
+
+  it("触发一次后 lastFiredAt 落在 at，此后 upcomingFireAt 恒为 null", () => {
+    const it0 = item({ rule: { kind: "once", at: fireAt } });
+    // 到点前：排在今天 10:30
+    expect(upcomingFireAt(it0, clock(9))).toBe(fireAt);
+    // planRecurring 正常轮询跨过 at：触发一次
+    const plan = planRecurring([it0], clock(10, 30, 20), clock(10, 29, 50));
+    expect(plan.fire?.fireAt).toBe(fireAt);
+    expect(plan.updates).toEqual([{ id: "r1", lastFiredAt: fireAt }]);
+    // 触发后：下一次不存在
+    const fired = { ...it0, lastFiredAt: fireAt };
+    expect(upcomingFireAt(fired, clock(11))).toBeNull();
+    expect(planRecurring([fired], clock(11), clock(10, 30, 20)).fire).toBeNull();
+    expect(planRecurring([fired], clock(11), clock(10, 30, 20)).updates).toEqual([]);
+  });
+
+  it("到点前首次检查只对齐不弹；应用没开着错过也不补弹", () => {
+    // 到点前（at > now）：既不弹也不写 lastFiredAt
+    const early = planRecurring([item({ rule: { kind: "once", at: fireAt } })], clock(9), 0);
+    expect(early.fire).toBeNull();
+    expect(early.updates).toEqual([]);
+    // at 已过但应用当时没开着（非 fresh）：快进不补弹
+    const late = planRecurring([item({ rule: { kind: "once", at: fireAt } })], clock(12), clock(11));
+    expect(late.fire).toBeNull();
+    expect(late.updates).toEqual([{ id: "r1", lastFiredAt: fireAt }]);
+  });
+
+  it("firesOnDay / todayRecurringFires 对 once 自然生效：只有当天那一个点", () => {
+    const it0 = item({ id: "once", rule: { kind: "once", at: clock(10, 30) } });
+    const day = firesOnDay([it0], SUN, clock(9));
+    expect(day).toHaveLength(1);
+    expect(day[0].fireAt).toBe(fireAt);
+    expect(day[0].dayCount).toBe(1);
+    // 触发之后，今日列表与时间线都不再出现
+    expect(todayRecurringFires([{ ...it0, lastFiredAt: fireAt }], clock(11))).toEqual([]);
+    // 别的一天没有它
+    expect(firesOnDay([it0], MON, MON)).toHaveLength(0);
+  });
+
+  it("defaultRule / ruleModeOf / describeRule / normalizeRule 收敛 once", () => {
+    expect(ruleModeOf({ kind: "once", at: fireAt })).toBe("once");
+    expect(describeRule({ kind: "once", at: clock(10, 30) })).toBe("本次 10:30");
+    expect(defaultRule("once", clock(9))).toEqual({ kind: "once", at: clock(10) });
+    const bad = normalizeRule({ kind: "once", at: Number.NaN }, clock(9));
+    expect(bad).toEqual({ kind: "once", at: clock(10) });
+    expect(normalizeRule({ kind: "once", at: fireAt }, clock(9))).toEqual({
+      kind: "once",
+      at: fireAt,
+    });
+  });
+});
+
+/** v1.7.31「结束后自动删除」：enabled + autoDelete + 过期才移除 */
+describe("pruneExpired · 过期规则清理", () => {
+  const once = (over: Partial<RecurringItem> = {}) =>
+    item({ rule: { kind: "once", at: clock(10) }, ...over });
+  const daily = (over: Partial<RecurringItem> = {}) =>
+    item({
+      rule: { kind: "weekly", weekdays: [], at: "08:00" },
+      endAt: at(2026, 11, 8),
+      ...over,
+    });
+
+  it("once + autoDelete 已过触发时刻 → 删", () => {
+    const r = pruneExpired([once({ id: "a", autoDelete: true })], clock(10, 0, 1));
+    expect(r.kept).toEqual([]);
+    expect(r.removedIds).toEqual(["a"]);
+  });
+
+  it("once 未到期不删", () => {
+    const r = pruneExpired([once({ id: "a", autoDelete: true })], clock(9, 59, 59));
+    expect(r.kept).toHaveLength(1);
+    expect(r.removedIds).toEqual([]);
+  });
+
+  it("endAt 已整体过去 + autoDelete → 删；结束当天（现在时刻在结束日内）不删", () => {
+    // endAt = 11-8（今天）：结束日最后一刻之前都算活着
+    const r = pruneExpired([daily({ id: "a", autoDelete: true })], clock(23, 59));
+    expect(r.removedIds).toEqual([]);
+    // 到了 11-9：endAt 整体过去 → 删
+    const next = pruneExpired([daily({ id: "a", autoDelete: true })], at(2026, 11, 9, 0, 0, 1));
+    expect(next.removedIds).toEqual(["a"]);
+  });
+
+  it("disabled 不删；没勾 autoDelete 不删", () => {
+    const r = pruneExpired(
+      [
+        once({ id: "off", autoDelete: true, enabled: false }),
+        once({ id: "manual" }),
+        daily({ id: "keep", autoDelete: false }),
+      ],
+      clock(12),
+    );
+    expect(r.removedIds).toEqual([]);
+    expect(r.kept.map((k) => k.id)).toEqual(["off", "manual", "keep"]);
   });
 });

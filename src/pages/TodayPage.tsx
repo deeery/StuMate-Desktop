@@ -291,6 +291,17 @@ function HeroCard({
   const heroSub = inClass ? "var(--hero-sub)" : "var(--on-surface-variant)";
   // 状态点：所有「有状态」的形态都画，它是状态的可视锚点；纯空态不画
   const showDot = Boolean(ongoing || next || allDone);
+  /**
+   * v1.7.31：上课态的两处增强 —— 右上角结束时间 + 底部进度条。
+   * 结束时间用 `--hero-kicker`（状态行同款：浅色下是 on-accent 白、深色下是
+   * 强调色，两个主题在 `--hero-bg` 填充上都校准过可读）。
+   * 进度条 = 已开始分钟 / 总时长分钟，随页面那个 30s 的 `now` 自然推进，
+   * 不另开定时器 —— 这一页最细刻度就是分钟，与倒计时同一套刷新。
+   */
+  const classProgress =
+    ongoing && ongoing.endMillis > ongoing.startMillis
+      ? Math.min(1, Math.max(0, (now - ongoing.startMillis) / (ongoing.endMillis - ongoing.startMillis)))
+      : 0;
 
   return (
     <section
@@ -301,6 +312,7 @@ function HeroCard({
         // 之前这里用的是全局 --fs-display（26sp），标题比原版大一号，
         // 并排时整张卡的文字重心明显偏下。
         padding: "18px 20px",
+        position: "relative",
         display: "flex",
         alignItems: "flex-start",
         justifyContent: "space-between",
@@ -369,13 +381,62 @@ function HeroCard({
             flex: "0 0 auto",
           }}
         >
+          {/* v1.7.31 三轮定稿：上课态这格整组换成「结束时间 / 结束」——
+              它回答「这节课到几点」，开始时间在 detail 行里本来就有；
+              没在上课时维持原版「开始时间 / 开始」。 */}
           <span style={{ fontSize: 26, fontWeight: 600, lineHeight: 1.1, letterSpacing: -0.4 }}>
-            {(ongoing ?? next)!.entity.startTime}
+            {ongoing ? ongoing.entity.endTime : (ongoing ?? next)!.entity.startTime}
           </span>
-          {/* 原版这里恒为「课程开始时间」+ 标签「开始」——
-              标签描述的是左边那个数字是什么，不是当前状态，所以上课中也不改字。 */}
-          <span style={{ fontSize: 11, opacity: 0.85 }}>开始</span>
+          <span style={{ fontSize: 11, opacity: 0.85 }}>{ongoing ? "结束" : "开始"}</span>
         </div>
+      ) : null}
+      {/* 底部进度条：只在上课态渲染，贴卡片底边（跟随卡片圆角），轨用
+          hero 前景的 25% 半透明，填充用前景实色 —— 在浅色的整片强调底和
+          深色的低饱和底上都保证有对比，不引入新色值。 */}
+      {ongoing ? (
+        <div
+          aria-hidden
+          style={{
+            position: "absolute",
+            left: 0,
+            right: 0,
+            bottom: 0,
+            height: 4,
+            borderRadius: "0 0 var(--radius-card) var(--radius-card)",
+            background: "color-mix(in srgb, var(--hero-fg) 25%, transparent)",
+            overflow: "hidden",
+          }}
+        >
+          <div
+            style={{
+              width: `${classProgress * 100}%`,
+              height: "100%",
+              background: "var(--hero-fg)",
+            }}
+          />
+        </div>
+      ) : null}
+      {/* 完成度百分比：贴在进度条「填充 / 轨道」的交界处（填充端右侧 6px），
+          数字本身坐在轨道段上 —— 用前景色在 25% 轨底上读，两主题都清楚。
+          overflow 藏在条里（4px 高）：字大于条，所以要单独一层放在卡片上。 */}
+      {ongoing ? (
+        <span
+          aria-hidden
+          style={{
+            position: "absolute",
+            bottom: 5,
+            /* 快上完时（>~95%）交界已贴到右缘，min() 把标签按回条内，不被卡片圆角裁掉 */
+            left: `calc(min(${classProgress * 100}%, calc(100% - 40px)) + 6px)`,
+            fontSize: 10,
+            lineHeight: 1,
+            color: "var(--hero-fg)",
+            opacity: 0.85,
+            whiteSpace: "nowrap",
+            pointerEvents: "none",
+          }}
+        >
+          {Math.round(classProgress * 100)}%
+        </span>
       ) : null}
     </section>
   );

@@ -17,3 +17,8 @@ Thumbs.db
 
 # 打包暂存区（若误建在目录内）
 .rar-stage/
+
+# 构建产物与预览稿（可再生，不入库）
+artifacts/
+design-preview/
+dist.prev-build*/

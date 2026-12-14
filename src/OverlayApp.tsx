@@ -132,9 +132,9 @@ export function OverlayApp() {
   // 这里只换一行标题、把副标题从「时间·教室」换成正文字，并多一个按钮。
   // 刻意不新建窗口、不改 460×176 尺寸、不给 alert 加 kind 字段。
   const isRecurring = Boolean(alert.recurringId);
-  const phase = isRecurring ? "循环提醒" : view.phase;
+  const phase = isRecurring ? "提醒" : view.phase;
   const subtitle = isRecurring
-    ? alert.room || "按设定的规律重复提醒"
+    ? alert.room || "按设定提醒"
     : alert.room
       ? `${timeRange}   ·   ${alert.room}`
       : timeRange;

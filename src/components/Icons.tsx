@@ -74,6 +74,16 @@ export const IconRecurring = (p: IconProps) => (
   </Svg>
 );
 
+/** 提醒（v1.7.31「循环提醒」改名）：铃铛线稿 —— 钟形 + 顶部小提手 + 底部小铃锤。
+ *  钟形沿用通用铃铛的构图：上弧 + 两侧下摆收到一条底边，铃锤用小弧挂在底边下。 */
+export const IconBell = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M4 6.5a4 4 0 0 1 8 0c0 4.4 1.8 5.6 1.8 5.6H2.2S4 10.9 4 6.5" />
+    <path d="M6.9 13.9a1.25 1.25 0 0 0 2.2 0" />
+    <path d="M8 1.4v1.3" />
+  </Svg>
+);
+
 export const IconPlus = (p: IconProps) => (
   <Svg {...p}>
     <path d="M8 3.5v9M3.5 8h9" />
@@ -181,6 +191,16 @@ export const IconCheck = (p: IconProps) => (
 export const IconFolder = (p: IconProps) => (
   <Svg {...p}>
     <path d="M1.8 4.2c0-.5.4-.9.9-.9h3l1.3 1.5h6.3c.5 0 .9.4.9.9v6.4c0 .5-.4.9-.9.9H2.7a.9.9 0 01-.9-.9z" />
+  </Svg>
+);
+
+/** 知识库白板：外框里两张小卡片，一张斜线牵过去（v1.7.31，文件夹=白板的语义） */
+export const IconBoard = (p: IconProps) => (
+  <Svg {...p}>
+    <rect x="1.8" y="2.5" width="12.4" height="11" rx="1.5" />
+    <rect x="3.8" y="5.2" width="4.2" height="3" rx=".8" />
+    <rect x="8.4" y="8.4" width="4" height="3" rx=".8" />
+    <path d="M7 7.2l2.4 2.4" />
   </Svg>
 );
 

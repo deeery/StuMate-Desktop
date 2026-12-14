@@ -28,6 +28,7 @@ import { Dialog } from "../components/ui";
 import { usePresence } from "../components/Presence";
 import { LinkSection } from "../components/LinkSection";
 import { MindView } from "../components/MindView";
+import { BoardCanvas, type BoardHandle } from "../components/BoardCanvas";
 import { QuickOpen } from "../components/QuickOpen";
 import { TrashDialog } from "../components/TrashDialog";
 import { VaultTree } from "../components/VaultTree";
@@ -40,6 +41,7 @@ import {
   IconFolder,
   IconList,
   IconMap,
+  IconMinus,
   IconPlus,
   IconSearch,
   IconSort,
@@ -49,7 +51,15 @@ import { api, onVaultChanged, type GrepHitWire, type VaultEntryWire } from "../a
 import { buildVaultFiles, sanitizeSegment } from "../model/vault";
 import { composeNote, parseNote, type NoteMeta } from "../model/vaultNote";
 import { reconcileMind } from "../model/mindMap";
+import {
+  emptyLayout,
+  normalizeStore,
+  reconcileBoard,
+  type BoardLayout,
+  type BoardStore,
+} from "../model/boardMap";
 import { toKnowledgeEntities, vaultUid } from "../model/vaultMind";
+import { MANUAL_DOC_NAME, courseBoardDirs, manualDocText } from "../model/courseVault";
 import type { MindNode } from "../model/types";
 import {
   NOTE_EXT,
@@ -57,6 +67,7 @@ import {
   baseTitle,
   buildTree,
   findNode,
+  findFolder,
   flattenNotes,
   joinPath,
   movePath,
@@ -76,14 +87,23 @@ const POLL_MS = 2000;
 export function KnowledgePage({
   ctx,
   solo = false,
+  initialBoardDir = null,
 }: {
   ctx: AppContextValue;
   /** true = 这个窗口就是「知识库专用窗口」（`--kb` / 新窗口打开），不再提供「打开新窗口」 */
   solo?: boolean;
+  /**
+   * v1.7.31：外部（课程空间）带进来的初始白板目录。只消费一次 ——
+   * 消费后用户在页面里随时会再切白板，持续跟随 prop 会把他的选择顶掉。
+   * 挂在现有 props 之后，不传时行为与旧版完全一致。
+   */
+  initialBoardDir?: string | null;
 }) {
   const base = ctx.prefs.vaultRoot ?? "";
 
   const [entries, setEntries] = useState<VaultEntryWire[]>([]);
+  /** 首次扫描是否完成。「库真的是空的」和「还没扫完」都表现为空列表，对账要靠它区分 */
+  const [scanDone, setScanDone] = useState(false);
   const [sort, setSort] = useState<TreeSort>("name");
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [paneOpen, setPaneOpen] = useState(true);
@@ -118,6 +138,15 @@ export function KnowledgePage({
     desired: string;
     next: string;
   } | null>(null);
+
+  // v1.7.31：白板。每个文件夹一块，布局存 boards.json（应用数据目录，不进库 ——
+  // 排布是「这台机器上的视图偏好」，不是知识本身，库目录要保持 Obsidian 可用）
+  const [boardDir, setBoardDir] = useState<string | null>(null);
+  const [boardStore, setBoardStore] = useState<BoardStore>({});
+  const boardsLoadedRef = useRef(false);
+  const boardApi = useRef<BoardHandle | null>(null);
+  /** 待消费的初始白板目录；null = 已消费或不适用 */
+  const pendingInitialBoard = useRef<string | null>(initialBoardDir ?? null);
 
   const trashPresence = usePresence(trashOpen);
   const conflictPresence = usePresence(nameConflict !== null);
@@ -154,11 +183,13 @@ export function KnowledgePage({
   const refresh = useCallback(async () => {
     if (!base) {
       setEntries([]);
+      setScanDone(false);
       return;
     }
     try {
       const list = await api.vaultScan(base);
       setEntries(list);
+      setScanDone(true);
       revRef.current = await api.vaultRev(base);
       setError(null);
     } catch (e) {
@@ -205,6 +236,148 @@ export function KnowledgePage({
     const result = reconcileMind(mindRef.current, toKnowledgeEntities(entries));
     if (result.changed) persistMind(result.nodes);
   }, [viewMode, mapReady, base, entries, persistMind]);
+
+  // ── 白板（v1.7.31）─────────────────────────────────────────────
+
+  const setBoardLayout = useCallback((dir: string, layout: BoardLayout) => {
+    setBoardStore((prev) => (prev[dir] === layout ? prev : { ...prev, [dir]: layout }));
+  }, []);
+
+  useEffect(() => {
+    void api
+      .boardLoad()
+      .then((raw) => {
+        setBoardStore(normalizeStore(raw.boards));
+        boardsLoadedRef.current = true;
+      })
+      .catch((e) => setError(String(e)));
+  }, [base]);
+
+  /**
+   * 布局变了 → 防抖整份写回。放 effect 里而不是 setState updater 内：
+   * updater 在 StrictMode 下会被跑两遍，副作用塞里面就会写两次盘。
+   */
+  useEffect(() => {
+    if (!boardsLoadedRef.current) return;
+    const timer = window.setTimeout(() => {
+      void api.boardSave(boardStore).catch((e) => setError(String(e)));
+    }, 400);
+    return () => window.clearTimeout(timer);
+  }, [boardStore]);
+
+  /** 当前白板文件夹的直接子项（卡片 = 笔记 + 子文件夹；白板只铺一层，更深的进子文件夹自己的白板） */
+  const boardNotes = useMemo(() => {
+    if (!boardDir) return [];
+    const node = findFolder(tree, boardDir);
+    return node ? node.children.filter((n) => n.kind === "note") : [];
+  }, [tree, boardDir]);
+
+  const boardFolders = useMemo(() => {
+    if (!boardDir) return [];
+    const node = findFolder(tree, boardDir);
+    return node ? node.children.filter((n) => n.kind === "folder") : [];
+  }, [tree, boardDir]);
+
+  // 白板指向的文件夹被删 / 改名了 → 退出白板，别对着空气清布局
+  useEffect(() => {
+    if (boardDir && !findFolder(tree, boardDir)) setBoardDir(null);
+  }, [tree, boardDir]);
+
+  /** 上一级：有父文件夹就回父级的白板，到顶了回笔记编辑（返回按钮据此切换行为） */
+  const boardParent = useMemo(() => {
+    if (!boardDir) return null;
+    const i = boardDir.lastIndexOf("/");
+    const parent = i > 0 ? boardDir.slice(0, i) : "";
+    return parent !== boardDir && findFolder(tree, parent) ? parent : null;
+  }, [tree, boardDir]);
+
+  /**
+   * 布局 ↔ 文件夹现状对账：新笔记 / 新子文件夹补卡片（网格落点），
+   * 消失的卡片摘掉。文件库是真相，白板只是投影 —— 与导图的 reconcileMind
+   * 同一哲学，所以「资源管理器里拖进来一个 .md」和「应用里新建一篇」
+   * 最终同一条路。texts（纯文本框）是白板本地内容，对账不碰它们。
+   */
+  useEffect(() => {
+    if (!boardDir || !boardsLoadedRef.current) return;
+    const result = reconcileBoard(
+      boardStore[boardDir],
+      [...boardNotes, ...boardFolders].map((n) => n.path),
+    );
+    if (!result.changed) return;
+    setBoardLayout(boardDir, result.layout);
+  }, [boardDir, boardNotes, boardFolders, boardStore, setBoardLayout]);
+
+  /**
+   * 消费外部带来的初始白板目录。**必须等树装载后再落**：现在就 setBoardDir 的话，
+   * 「白板指向的文件夹不存在就退出白板」的守卫会在扫描完成前把它清掉。
+   * 文件夹出现（含对账刚建出来的那一刻）才消费；永远不出现就一直挂着，无副作用。
+   */
+  useEffect(() => {
+    const want = pendingInitialBoard.current;
+    if (!want) return;
+    if (!base) {
+      pendingInitialBoard.current = null;
+      return;
+    }
+    if (findFolder(tree, want)) {
+      setBoardDir(want);
+      pendingInitialBoard.current = null;
+    }
+  }, [base, tree]);
+
+  // ── 课程目录对账（v1.7.31）─────────────────────────────────────
+
+  /**
+   * 每门课在库根保证有「课程名文件夹 + 操作手册.md」。只增不删：
+   * 课程改名后旧文件夹原地保留，用户自己的顶层目录永远不会被这层自动化动到。
+   *
+   * 触发时机：扫描完成（scanDone）且「vault 版本 + 课程清单」的签名与上轮不同。
+   * 防死循环靠幂等：缺目录建目录、缺手册写手册；写完的产物会让 rev 变化、
+   * refresh 再跑一轮，但第二轮什么都不会写，签名随之稳定 —— 只要对账幂等，
+   * 这个环自己会停。签名里带上课程清单，是防「对账跑在课程列表加载完之前、
+   * 空清单把该建的目录跳过去还占住了签名」：课程晚到时签名变化，会再跑一次。
+   */
+  const reconciledSigRef = useRef("");
+  useEffect(() => {
+    if (!base || !scanDone) return;
+    const alive = ctx.classes.filter((c) => c.deletedAt === 0);
+    const plan = courseBoardDirs(alive).map((p, i) => ({ ...p, title: alive[i].title }));
+    const sig = `${revRef.current}|${plan.map((p) => `${p.courseId}=${p.dir}`).join(",")}`;
+    if (reconciledSigRef.current === sig) return;
+    reconciledSigRef.current = sig;
+    void (async () => {
+      // 顶层目录集合按小写键比：Windows 文件系统不区分大小写，同名不同写法也算「已有」
+      const topDirs = new Set(
+        entries.filter((e) => e.isDir && !e.path.includes("/")).map((e) => e.path.toLowerCase()),
+      );
+      let touched = false;
+      for (const item of plan) {
+        if (!topDirs.has(item.dir.toLowerCase())) {
+          try {
+            await api.vaultMkdir(base, item.dir);
+            touched = true;
+          } catch (e) {
+            setError(String(e));
+            continue; // 目录没建起来，手册别往一个可能不存在的位置写
+          }
+        }
+        try {
+          // 写之前先读一遍：手册已存在（哪怕内容被用户改过）就不覆盖。
+          // 不信扫描快照 —— 它可能落后于磁盘，误判「缺失」会把用户的手册盖掉。
+          await api.vaultRead(base, item.manualPath);
+        } catch {
+          try {
+            await api.vaultWrite(base, item.manualPath, manualDocText(item.title), null);
+            touched = true;
+          } catch (e) {
+            setError(String(e));
+          }
+        }
+      }
+      // 建了目录/写了手册才刷新；纯「都已存在」的对账不刷新，环到此为止
+      if (touched) await refresh();
+    })();
+  }, [base, scanDone, entries, ctx.classes, refresh]);
 
   /** 「重建」＝丢掉手工排布，按当前文件库重新派生一份，不删任何 .md */
   const rebuildMind = useCallback(() => {
@@ -772,6 +945,7 @@ export function KnowledgePage({
                       })
                     }
                     onOpen={(path) => void openNote(path)}
+                    onOpenBoard={(path) => setBoardDir(path)}
                     onMenu={(e, node) => {
                       e.preventDefault();
                       setMenu({ x: e.clientX, y: e.clientY, node });
@@ -791,6 +965,59 @@ export function KnowledgePage({
             </button>
           )}
 
+          {boardDir ? (
+            <section className="kb-editor">
+              <div className="kb-board-bar">
+                <button
+                  className="kb-tool"
+                  title={boardParent ? "返回上一级" : "退出白板，回到笔记编辑"}
+                  onClick={() => setBoardDir(boardParent)}
+                >
+                  <IconChevronLeft size={14} />
+                </button>
+                <span className="kb-board-crumb">Stumate / {boardDir}</span>
+                <span className="kb-grow" />
+                <button className="btn ghost sm" onClick={() => void createNote(boardDir)}>
+                  <IconPlus size={12} /> 新建笔记
+                </button>
+                <button className="btn ghost sm" onClick={() => boardApi.current?.fit()}>
+                  适应
+                </button>
+                <button
+                  className="btn ghost sm"
+                  title="缩小"
+                  onClick={() => boardApi.current?.zoomBy(-0.15)}
+                >
+                  <IconMinus size={12} />
+                </button>
+                <button
+                  className="btn ghost sm"
+                  title="放大"
+                  onClick={() => boardApi.current?.zoomBy(0.15)}
+                >
+                  <IconPlus size={12} />
+                </button>
+              </div>
+              <BoardCanvas
+                notes={boardNotes.map((n) => ({ path: n.path, name: n.name }))}
+                folders={boardFolders.map((n) => ({ path: n.path, name: n.name }))}
+                layout={boardStore[boardDir] ?? emptyLayout()}
+                onLayoutChange={(next) => setBoardLayout(boardDir, next)}
+                onOpenNote={(path) => {
+                  setBoardDir(null);
+                  void openNote(path);
+                }}
+                onOpenFolder={(path) => setBoardDir(path)}
+                registerApi={(handle) => {
+                  boardApi.current = handle;
+                }}
+              />
+              <div className="kb-map-foot">
+                拖卡片排布 · 拖卡片边缘圆点连线 · 双击文件卡打开、双击文件夹卡进入 ·
+                双击空白放纯文本框 · 双击连线删除。排布存在应用数据的 boards.json，不进库目录。
+              </div>
+            </section>
+          ) : (
           <section className="kb-editor">
             {/* 换一篇笔记 = 整块内容替换（没有过渡时，标题、正文、状态一行行同时跳变）。
                 `key={open}` 让它重新挂载并播一次淡入；空态与正文用同一个 key 空间，
@@ -884,6 +1111,7 @@ export function KnowledgePage({
             )}
             </div>
           </section>
+          )}
         </div>
         )}
       </div>
@@ -916,6 +1144,16 @@ export function KnowledgePage({
           >
             新建文件夹
           </button>
+          {menu.node.kind === "folder" ? (
+            <button
+              onClick={() => {
+                setBoardDir(menu.node.path);
+                setMenu(null);
+              }}
+            >
+              打开白板
+            </button>
+          ) : null}
           <div className="kb-menu-sep" />
           <button
             onClick={() => {

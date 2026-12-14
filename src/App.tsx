@@ -31,7 +31,9 @@ import { WeekPage } from "./pages/WeekPage";
 import { NotesPage } from "./pages/NotesPage";
 import { KnowledgePage } from "./pages/KnowledgePage";
 import { RecurringPage } from "./pages/RecurringPage";
+import { CourseSpacePage } from "./pages/CourseSpacePage";
 import { SettingsPage } from "./pages/SettingsPage";
+import { sanitizeSegment } from "./model/vault";
 
 export interface AppContextValue {
   info: AppInfo;
@@ -65,6 +67,16 @@ export interface AppContextValue {
    * 窗口内时试播一次 —— 否则预览按钮只会弹全局浮窗，看到的不是用户选的东西。
    */
   showReminderBanner: (alert: ReminderAlert) => void;
+  /**
+   * 进入某门课的「课程空间」（v1.7.31）：记下课程 id 并切过去。
+   * 课程空间不是侧栏一级页，唯一的入口是课表/今日等处的课程块双击。
+   */
+  openCourse: (id: number) => void;
+  /**
+   * 进入以课程名命名的知识库白板（顶层文件夹）。dir 传课程名本身 ——
+   * KnowledgePage 拿它去库里找同名的顶层目录，找到就自动展开/进入。
+   */
+  openCourseBoard: (dir: string) => void;
 }
 
 export default function App() {
@@ -86,10 +98,24 @@ export default function App() {
    */
   const knowledgeOn = prefs?.experimentalKnowledge === true;
   /**
-   * 跨页定位便签：课程 / 循环提醒详情栏里点一条关联便签时，切到便签页并选中它。
+   * 跨页定位便签：课程 / 提醒详情栏里点一条关联便签时，切到便签页并选中它。
    * 用 `{ id, seq }` 而不是裸 id —— 连点同一条时 seq 变化才能重新触发选中效果。
    */
   const [noteFocus, setNoteFocus] = useState<{ id: number; seq: number } | null>(null);
+  /**
+   * 课程空间（v1.7.31）当前展示的课程 id。null = 没在课程空间里。
+   * 不是可直达的一级页，所以不进启动页白名单，也不参与 URL 恢复。
+   */
+  const [courseId, setCourseId] = useState<number | null>(null);
+  /**
+   * 「进入本课知识库」要自动展开的顶层目录名（= 课程名）。
+   * 传给 KnowledgePage 的 `initialBoardDir`，由它挂载时消费。
+   * 这里消费完就 setTimeout 清空：一直留着的话，用户在侧栏随便切一圈再回到
+   * 知识库（key={page} 触发重挂载）会被再次拽回那个白板，像按钮「记住」了
+   * 一次不该记住的动作。清空的定时器排在首个提交之后，挂载的 effect 一定
+   * 已经拿到过这个值 —— 不存在「先清空再挂载」的窗口。
+   */
+  const [knowledgeBoardDir, setKnowledgeBoardDir] = useState<string | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const toastSeq = useRef(1);
@@ -148,6 +174,27 @@ export default function App() {
     setNoteFocus((f) => ({ id, seq: (f?.seq ?? 0) + 1 }));
     setPage("notes");
   }, []);
+
+  // 课程空间：只记 id + 切页，派生数据由 CourseSpacePage 自己从 ctx 里挑。
+  const openCourse = useCallback((id: number) => {
+    setCourseId(id);
+    setPage("course");
+  }, []);
+
+  const openCourseBoard = useCallback((dir: string) => {
+    // 课程空间传来的是课程名 title；树里的顶层目录名是 sanitize 过的，
+    // 这里用同一把尺子清洗，两边名字才对得上（特殊字符课名不至于白跳）。
+    setKnowledgeBoardDir(sanitizeSegment(dir) || dir);
+    setPage("knowledge");
+    // 见 knowledgeBoardDir 上的注释：挂载消费完就清，避免之后每次重挂载重复进入
+    window.setTimeout(() => setKnowledgeBoardDir(null), 0);
+  }, []);
+
+  // 兜底：page 停在 course 但没有课程 id（理论上进不去 —— 课程空间不在启动页
+  // 白名单里，唯一入口是 openCourse），直接回课表，不给用户一张白屏。
+  useEffect(() => {
+    if (page === "course" && courseId === null) setPage("week");
+  }, [page, courseId]);
 
   useEffect(() => {
     (async () => {
@@ -371,6 +418,18 @@ export default function App() {
     flashSwitching();
   }, [accentId, flashSwitching]);
 
+  /**
+   * 色彩简化（v1.7.31）：和 data-tint / data-accent 同一套挂法 —— 只改
+   * `<html>` 上的 `data-plain-colors`，由 app.css 用它覆盖 `--class-0..7`。
+   * 课程色全部走 CSS 变量（`classColorOf` 出的是 `var(--class-N)`，侧栏的
+   * `--nav-hue`、课块的 `--block-color` 也都引用同一组档位），所以一处覆盖
+   * 全部生效；不需要在注入颜色的组件里逐个分支。旧文件没有这个键时按「关」算。
+   */
+  const plainColors = prefs?.plainColors === true;
+  useEffect(() => {
+    document.documentElement.dataset.plainColors = plainColors ? "1" : "0";
+  }, [plainColors]);
+
   // Ctrl+1..6 切页：桌面端习惯。1..5 沿用旧映射，新页补在 6，
   // 免得老用户按 Ctrl+5 时设置的落点突然变掉。
   //
@@ -450,6 +509,8 @@ export default function App() {
     toast,
     theme,
     showReminderBanner: setBanner,
+    openCourse,
+    openCourseBoard,
   };
 
   // v1.7.21：左下角改回原版口径。Compose 版那一行显示的是**提醒服务状态**
@@ -504,10 +565,18 @@ export default function App() {
           <div className="page-stage" key={page}>
             {page === "today" && <TodayPage ctx={ctx} onNavigate={setPage} />}
             {page === "week" && <WeekPage ctx={ctx} onOpenNote={openNote} />}
+            {page === "course" && courseId !== null && (
+              <CourseSpacePage
+                ctx={ctx}
+                courseId={courseId}
+                onBack={() => setPage("week")}
+                onOpenNote={openNote}
+              />
+            )}
             {page === "notes" && <NotesPage ctx={ctx} focusNote={noteFocus} />}
             {page === "knowledge" &&
               (knowledgeOn || solo ? (
-                <KnowledgePage ctx={ctx} solo={solo} />
+                <KnowledgePage ctx={ctx} solo={solo} initialBoardDir={knowledgeBoardDir} />
               ) : (
                 // 兜底：只有从 URL（`?page=knowledge`）或刚关掉开关时才会走到这里。
                 // 直接甩回「今天」会让人以为按错了，给一块说明 + 去设置的入口。
@@ -634,16 +703,23 @@ export function PageTopBar({
   tag,
   subtitle,
   children,
+  leading,
 }: {
   title: string;
   /** 标题右侧的小标签，例如实验性功能的「实验性」。用 warning 色，比正文弱、比副标题强 */
   tag?: string;
   subtitle?: string;
   children?: React.ReactNode;
+  /**
+   * 标题左侧的窄槽（v1.7.31）：课程空间用它放「返回课表」。
+   * 可选参数，老页面不传时布局与原来完全一致。
+   */
+  leading?: React.ReactNode;
 }) {
   return (
     <header className="page-topbar">
       <div className="page-title-area">
+        {leading}
         <span className="page-title">{title}</span>
         {tag ? (
           <span className="chip warn" style={{ alignSelf: "center" }}>

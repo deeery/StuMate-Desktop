@@ -18,6 +18,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { AppContextValue } from "../App";
+import type { ClassEntity } from "../model/types";
 import { api, errorText } from "../api";
 import { Dialog, Field, Select, Toggle } from "./ui";
 import { usePresence } from "./Presence";
@@ -61,13 +62,23 @@ export interface Draft {
   endDate: string;
   anchor: number;
   anchorDay: number;
+  /** 「本次」的日期（YYYY-MM-DD）+ `at` 里的时刻合成触发时刻 */
+  onceDate: string;
+  /** 关联课程 id；0 = 不关联 */
+  courseId: number;
+  /** 「结束后自动删除」 */
+  autoDelete: boolean;
   createdAt: number;
   lastFiredAt: number;
   /** 打开对话框时的规律类型；改类型要重置相位，否则旧 lastFiredAt 落在新规则上会错位 */
   originalMode: RuleMode | null;
 }
 
-function newDraft(now: number): Draft {
+/**
+ * 新建规则的空白草稿。v1.7.31 导出：课程空间的「新建提醒」也要在原地
+ * 拉起同一个表单，草稿的初始字段（尤其 onceDate 的默认值）不该抄第二份。
+ */
+export function newDraft(now: number): Draft {
   return {
     id: "",
     title: "",
@@ -81,10 +92,27 @@ function newDraft(now: number): Draft {
     endDate: "",
     anchor: now,
     anchorDay: startOfDay(now),
+    onceDate: millisToDateInput(now),
+    courseId: 0,
+    autoDelete: false,
     createdAt: now,
     lastFiredAt: 0,
     originalMode: null,
   };
+}
+
+/** epoch ms → "HH:mm"。draftOf 里把 once 的相位拆成日期 + 时刻两半 */
+function clockOf(millis: number): string {
+  const d = new Date(millis);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+/** 本地某天 00:00 + "HH:mm" → epoch ms；非法时刻退化为 00:00，与模型层同一套容错 */
+function onceAtMillis(dayMillis: number, at: string): number {
+  const m = /^(\d{1,2}):(\d{2})$/.exec((at ?? "").trim());
+  const d = new Date(dayMillis);
+  d.setHours(m ? Math.min(Number(m[1]), 23) : 0, m ? Math.min(Number(m[2]), 59) : 0, 0, 0);
+  return d.getTime();
 }
 
 export function draftOf(item: RecurringItem): Draft {
@@ -95,13 +123,17 @@ export function draftOf(item: RecurringItem): Draft {
     body: item.body,
     enabled: item.enabled,
     mode: ruleModeOf(rule),
-    at: rule.kind === "interval" ? "08:00" : rule.at,
+    at: rule.kind === "once" ? clockOf(rule.at) : rule.kind === "interval" ? "08:00" : rule.at,
     weekdays: rule.kind === "weekly" ? rule.weekdays : [],
     days: rule.kind === "everyDays" ? rule.days : 2,
     minutes: rule.kind === "interval" ? rule.minutes : 45,
     endDate: item.endAt ? millisToDateInput(item.endAt) : "",
     anchor: rule.kind === "interval" ? rule.anchor : Date.now(),
     anchorDay: rule.kind === "everyDays" ? rule.anchorDay : startOfDay(Date.now()),
+    onceDate:
+      rule.kind === "once" ? millisToDateInput(rule.at) : millisToDateInput(Date.now()),
+    courseId: item.courseId ?? 0,
+    autoDelete: item.autoDelete === true,
     createdAt: item.createdAt,
     lastFiredAt: item.lastFiredAt,
     originalMode: ruleModeOf(rule),
@@ -131,6 +163,13 @@ export function itemOf(d: Draft, now: number): RecurringItem {
     case "interval":
       rule = { kind: "interval", minutes: d.minutes, anchor: d.anchor };
       break;
+    case "once":
+      // 日期空 / 非法时退回今天，让 normalizeRule 兜底，不让规则变成 NaN 相位
+      rule = {
+        kind: "once",
+        at: onceAtMillis(dateInputToMillis(d.onceDate) ?? startOfDay(now), d.at),
+      };
+      break;
   }
   const modeChanged = d.originalMode !== null && d.originalMode !== d.mode;
   return {
@@ -143,6 +182,9 @@ export function itemOf(d: Draft, now: number): RecurringItem {
     // 改了规律类型就当新规则重新对齐，别把旧相位套到新序列上
     lastFiredAt: modeChanged ? 0 : d.lastFiredAt,
     createdAt: d.createdAt || now,
+    // 0 = 未关联，落盘成 undefined 让存档里干脆没有这个键
+    courseId: d.courseId > 0 ? d.courseId : undefined,
+    autoDelete: d.autoDelete || undefined,
   };
 }
 
@@ -225,6 +267,14 @@ export function RecurringSection({ ctx }: { ctx: AppContextValue }) {
     }
   };
 
+  // 列表行上显示关联课程的标题。Map 只在课程列表变化时重建，
+  // 免得每次 30s 的 now 刷新都重拼一遍
+  const courseTitleOf = (courseId?: number): string | null => {
+    if (!courseId) return null;
+    const found = ctx.classes.find((c) => c.id === courseId);
+    return found ? found.title : null;
+  };
+
   return (
     <>
       <section className="card" style={{ padding: "14px 16px 10px", marginBottom: 12 }}>
@@ -232,7 +282,8 @@ export function RecurringSection({ ctx }: { ctx: AppContextValue }) {
           <div>
             <div className="rec-head-title">规则列表</div>
             <div className="rec-head-hint">
-              按设定规律重复提醒；错过的不补弹，下一次始终按原相位触发。规则只保存在本机 Lite，导出备份时会带上
+              按设定规律（或一次性的「本次」）提醒；错过的不补弹，下一次始终按原相位触发。规则只保存在本机
+              Lite，导出备份时会带上
             </div>
           </div>
           <button className="btn primary" onClick={() => setDraft(newDraft(Date.now()))}>
@@ -242,12 +293,13 @@ export function RecurringSection({ ctx }: { ctx: AppContextValue }) {
 
         {ctx.recurring.length === 0 ? (
           <div className="empty" style={{ padding: "18px 0" }}>
-            还没有规则 · 比如「每天 22:00 复盘」或「每 45 分钟起身活动」
+            还没有规则 · 比如「每天 22:00 复盘」「每 45 分钟起身活动」或「本次交作业提醒」
           </div>
         ) : (
           <div className="rec-list">
             {ctx.recurring.map((item) => {
               const next = upcomingFireAt(item, now);
+              const courseTitle = courseTitleOf(item.courseId);
               return (
                 <div key={item.id} className={`rec-row${item.enabled ? "" : " rec-off"}`}>
                   <div className="rec-main">
@@ -255,6 +307,8 @@ export function RecurringSection({ ctx }: { ctx: AppContextValue }) {
                     <div className="rec-meta">
                       {describeRule(item.rule)} · 下次 {describeNext(next, now)}
                       {item.endAt ? ` · 到 ${millisToDateInput(item.endAt)} 结束` : ""}
+                      {item.autoDelete ? " · 过期自动删除" : ""}
+                      {courseTitle ? ` · ${courseTitle}` : ""}
                     </div>
                     {item.body ? <div className="rec-body">{item.body}</div> : null}
                   </div>
@@ -293,6 +347,7 @@ export function RecurringSection({ ctx }: { ctx: AppContextValue }) {
           leaving={presence.leaving}
           draft={shown}
           patch={patch}
+          courses={ctx.classes}
           onClose={() => setDraft(null)}
           onSave={() => void saveDraft()}
         />
@@ -304,23 +359,42 @@ export function RecurringSection({ ctx }: { ctx: AppContextValue }) {
 export function RuleDialog({
   draft,
   patch,
+  courses,
   leaving,
   onClose,
   onSave,
 }: {
   draft: Draft;
   patch: (p: Partial<Draft>) => void;
+  /**
+   * 「关联课程」下拉的候选（v1.7.31）。可缺省：课表右侧详情栏复用这个对话框
+   * 时拿不到它，那里就只剩「不关联」一项 —— 功能降级但不出错，比为了一个
+   * 下拉把 ctx 一路钻进 WeekPage 的面板链里划算。
+   */
+  courses?: ClassEntity[];
   leaving?: boolean;
   onClose: () => void;
   onSave: () => void;
 }) {
   const isNew = draft.id === "";
-  const calendar = draft.mode !== "interval";
+  const calendar = draft.mode !== "interval" && draft.mode !== "once";
+  // 「结束后自动删除」只在两条路径下有意义：一次性的本次（触发完就没了）、
+  // 或设了结束日期的循环规则。别的场合摆出来只会让人困惑「什么结束后」。
+  const canAutoDelete = draft.mode === "once" || draft.endDate !== "";
+  // 课程候选 + 一个兜底：规则关联的课程可能在别处被删了，此时至少让它
+  // 显示成一个可辨认的选项，而不是下拉凭空跳回「不关联」造成误改
+  const courseOptions: { value: number; label: string }[] = [
+    { value: 0, label: "不关联" },
+    ...(courses ?? []).map((c) => ({ value: c.id, label: c.title })),
+  ];
+  if (draft.courseId > 0 && !courseOptions.some((o) => o.value === draft.courseId)) {
+    courseOptions.push({ value: draft.courseId, label: `课程 #${draft.courseId}` });
+  }
 
   return (
     <Dialog
       leaving={leaving}
-      title={isNew ? "新建循环提醒" : "编辑循环提醒"}
+      title={isNew ? "新建提醒" : "编辑提醒"}
       subtitle="错过的不补弹；下一次始终按原相位触发"
       width={480}
       onClose={onClose}
@@ -360,6 +434,7 @@ export function RuleDialog({
               { value: "weekly", label: "每周指定几天" },
               { value: "everyDays", label: "每 N 天" },
               { value: "interval", label: "每隔 N 分钟 / 小时" },
+              { value: "once", label: "本次（只提醒一次）" },
             ]}
             onChange={(mode) => {
               const fallback = defaultRule(mode, Date.now());
@@ -367,6 +442,10 @@ export function RuleDialog({
                 mode,
                 ...(fallback.kind === "everyDays" ? { days: fallback.days } : {}),
                 ...(fallback.kind === "interval" ? { minutes: fallback.minutes } : {}),
+                // 「本次」的默认时刻从 fallback 里拆出来：默认触发点是一小时后
+                ...(fallback.kind === "once"
+                  ? { onceDate: millisToDateInput(fallback.at), at: clockOf(fallback.at) }
+                  : {}),
               });
             }}
           />
@@ -398,6 +477,29 @@ export function RuleDialog({
           </Field>
         ) : null}
 
+        {draft.mode === "once" ? (
+          // 「本次」用日期 + 时刻两个原生输入，与日历型共用 `at` 存时刻，
+          // 日期单独进 `onceDate`，保存时在 itemOf 里合成一个 epoch ms
+          <div className="rec-inline">
+            <Field label="日期">
+              <input
+                className="input"
+                type="date"
+                value={draft.onceDate}
+                onChange={(e) => patch({ onceDate: e.target.value })}
+              />
+            </Field>
+            <Field label="时刻">
+              <input
+                className="input"
+                type="time"
+                value={draft.at}
+                onChange={(e) => patch({ at: e.target.value })}
+              />
+            </Field>
+          </div>
+        ) : null}
+
         {calendar ? (
           <div className="rec-inline">
             {draft.mode === "everyDays" ? (
@@ -421,7 +523,9 @@ export function RuleDialog({
               />
             </Field>
           </div>
-        ) : (
+        ) : null}
+
+        {draft.mode === "interval" ? (
           <Field label="间隔（分钟）" hint="60 分钟 = 每 1 小时；1440 分钟 = 每 1 天">
             <input
               className="input"
@@ -431,16 +535,40 @@ export function RuleDialog({
               onChange={(e) => patch({ minutes: Number(e.target.value) || 1 })}
             />
           </Field>
-        )}
+        ) : null}
 
-        <Field label="结束日期" hint="留空表示一直循环；结束当天仍会触发">
-          <input
-            className="input"
-            type="date"
-            value={draft.endDate}
-            onChange={(e) => patch({ endDate: e.target.value })}
+        {draft.mode !== "once" ? (
+          <Field label="结束日期" hint="留空表示一直循环；结束当天仍会触发">
+            <input
+              className="input"
+              type="date"
+              value={draft.endDate}
+              onChange={(e) => patch({ endDate: e.target.value })}
+            />
+          </Field>
+        ) : null}
+
+        {canAutoDelete ? (
+          <Toggle
+            label="结束后自动删除"
+            hint={
+              draft.mode === "once"
+                ? "触发完成后把这条规则从列表里删掉"
+                : "过了结束日期后自动从列表里删掉"
+            }
+            checked={draft.autoDelete}
+            onChange={(autoDelete) => patch({ autoDelete })}
+          />
+        ) : null}
+
+        <Field label="关联课程" hint="浮窗与列表上会显示课程名，方便知道这条提醒为哪门课服务">
+          <Select<number>
+            value={draft.courseId}
+            options={courseOptions}
+            onChange={(courseId) => patch({ courseId })}
           />
         </Field>
+
         <Toggle
           label="启用这条规则"
           checked={draft.enabled}

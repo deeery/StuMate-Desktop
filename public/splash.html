@@ -180,6 +180,8 @@
   <div class="meta"><span>STUMATE LITE</span><span id="version"></span></div>
 <script>
 (function () {
+  // 禁用原生右键菜单：启动窗是纯展示，右键没有意义。
+  document.addEventListener('contextmenu', function (e) { e.preventDefault(); });
   // Rust 用 initialization_script 注入，不塞 URL query：
   // asset 协议会把整个字符串当文件路径，带 query 会停在 about:blank。
   var cfg = window.__STUMATE_SPLASH__ || {};

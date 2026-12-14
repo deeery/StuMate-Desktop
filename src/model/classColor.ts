@@ -27,7 +27,10 @@ export function classColorIndex(id: number | string): number {
   return hash % CLASS_COLOR_COUNT;
 }
 
-/** 直接给 CSS 用的颜色值：`var(--class-3)` */
+/** 直接给 CSS 用的颜色值：`var(--class-3)`。
+ *  刻意返回变量引用而不是算好的色值：色彩简化（`data-plain-colors="1"`）
+ *  只需在 CSS 里覆盖 `--class-0..7` 一处，所有消费点自动跟随；
+ *  若这里返回 hex，内联样式会压过 CSS，简化模式就得在每个调用点加分支。 */
 export function classColorOf(id: number | string): string {
   return `var(--class-${classColorIndex(id)})`;
 }

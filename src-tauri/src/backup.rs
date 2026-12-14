@@ -434,6 +434,7 @@ mod tests {
             links: dir.join("knowledge_links.json"),
             recurring: dir.join("recurring.json"),
             note_links: dir.join("note_links.json"),
+            boards: dir.join("boards.json"),
         };
         let db = crate::db::Db::open(&paths.db).unwrap();
         (dir, paths, db)

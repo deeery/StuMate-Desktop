@@ -138,6 +138,13 @@ export interface Prefs {
   accent: string;
   week1Monday: number;
   weekGrid: boolean;
+  /**
+   * 色彩简化（v1.7.31）：忽略每门课自己的身份色，菜单栏图标、课程块统一
+   * 用亮白 + 主题色（accent）表达；状态色（截止红等）不受影响。
+   * 落地在 CSS：App.tsx 把它挂成 `<html data-plain-colors="1">`，
+   * app.css 用该属性覆盖 `--class-0..7`，不逐个组件传值。
+   */
+  plainColors: boolean;
   sidebarCollapsed: boolean;
   closeAction: number;
   notifyEnabled: boolean;

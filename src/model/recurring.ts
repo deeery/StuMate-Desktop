@@ -50,7 +50,20 @@ export interface IntervalRule {
   anchor: number;
 }
 
-export type RecurringRule = WeeklyRule | EveryDaysRule | IntervalRule;
+/**
+ * 一次性（v1.7.31「本次」）：到点触发一次，之后不再有任何相位点。
+ *
+ * 它不需要自己的计算路径：`at` 本身就是相位，`nextFireAt` / `lastFireAtOrBefore`
+ * 各加一行「at 与 t 比大小」即可与另外三类共用 `planRecurring` 的全部口径
+ * （错过不补弹、lastFiredAt 幂等）。
+ */
+export interface OnceRule {
+  kind: "once";
+  /** 触发时刻（epoch ms） */
+  at: number;
+}
+
+export type RecurringRule = WeeklyRule | EveryDaysRule | IntervalRule | OnceRule;
 
 export interface RecurringItem {
   id: string;
@@ -67,10 +80,21 @@ export interface RecurringItem {
    */
   lastFiredAt: number;
   createdAt: number;
+  /**
+   * 关联的课程 id（v1.7.31）。0 / undefined = 未关联。
+   * 只在编辑器里写入、列表上显示；recurring.json 是 Rust Value 透传，
+   * 旧存档没有这个键时读出来就是 undefined，无需迁移。
+   */
+  courseId?: number;
+  /**
+   * 「结束后自动删除」（v1.7.31）。勾选后由 `pruneExpired` 在规则整体过期时
+   * 把它从列表里移除；undefined = 不自动删（与旧存档一致）。
+   */
+  autoDelete?: boolean;
 }
 
 /** 规则类型的界面枚举，与 `RecurringRule.kind` 分开：weekly 一档拆成「每天 / 每周几」 */
-export type RuleMode = "daily" | "weekly" | "everyDays" | "interval";
+export type RuleMode = "daily" | "weekly" | "everyDays" | "interval" | "once";
 
 // ── 本地日工具 ─────────────────────────────────────────────────────
 
@@ -141,6 +165,13 @@ export function normalizeRule(rule: RecurringRule, now: number): RecurringRule {
         kind: "interval",
         minutes: Math.min(Math.max(Math.round(rule.minutes) || 1, 1), 60 * 24 * 30),
         anchor: Number.isFinite(rule.anchor) ? rule.anchor : now,
+      };
+    case "once":
+      // 相位就是 at 本身：非有限数字（或 ≤ 0，存档被手改坏）回退成一小时后，
+      // 宁可晚响一次也不能让 NaN 把轮询打挂 —— 与其余三类的收敛思路一致。
+      return {
+        kind: "once",
+        at: Number.isFinite(rule.at) && rule.at > 0 ? rule.at : now + 3_600_000,
       };
   }
 }
@@ -245,6 +276,10 @@ function lastCalendarFire(
  * 相位只由 anchor 决定，跟"现在几点"无关 —— 这正是保持相位的关键。
  */
 export function nextFireAt(rule: RecurringRule, after: number): number | null {
+  if (rule.kind === "once") {
+    // 一次性：at 之前排 at，过了就永远没有了 —— 没有下一次
+    return rule.at > after ? rule.at : null;
+  }
   if (rule.kind === "interval") {
     const step = rule.minutes * 60_000;
     if (step <= 0 || !Number.isFinite(rule.anchor)) return null;
@@ -256,6 +291,10 @@ export function nextFireAt(rule: RecurringRule, after: number): number | null {
 
 /** 最后一个 ≤ t 的触发时刻。用于新规则初始化与「错过一律跳过」的快进 */
 export function lastFireAtOrBefore(rule: RecurringRule, t: number): number | null {
+  if (rule.kind === "once") {
+    // 与 nextFireAt 互补：t 之前（含此刻）就是 at 本身，之后没有
+    return rule.at <= t ? rule.at : null;
+  }
   if (rule.kind === "interval") {
     const step = rule.minutes * 60_000;
     if (step <= 0 || !Number.isFinite(rule.anchor) || t < rule.anchor) return null;
@@ -309,8 +348,11 @@ export function planRecurring(
     if (!item.enabled) continue;
     if (item.endAt !== null && now > endExclusive(item.endAt)) continue;
 
-    // 新规则：从「最后一个 ≤ now 的相位点」起算，创建之前的历史一律不补弹
-    if (!item.lastFiredAt || item.lastFiredAt <= 0) {
+    // 新规则：从「最后一个 ≤ now 的相位点」起算，创建之前的历史一律不补弹。
+    // 一次性例外：它的相位只有 at 这一个点，「对齐」会把唯一一次触发也吞掉
+    // （aligned === at 时 update 写完就 continue，永远轮不到弹）——所以 once
+    // 直接走下面的正常判定：at 落在本拍窗口内才弹，应用没开着就照旧快进不补弹。
+    if ((!item.lastFiredAt || item.lastFiredAt <= 0) && item.rule.kind !== "once") {
       const aligned = lastFireAtOrBefore(item.rule, now);
       if (aligned !== null) updates.push({ id: item.id, lastFiredAt: aligned });
       continue;
@@ -362,6 +404,36 @@ export function upcomingFireAt(item: RecurringItem, now: number): number | null 
   return next;
 }
 
+/**
+ * 「结束后自动删除」的清理（v1.7.31）。
+ *
+ * 判定与 `planRecurring` / `upcomingFireAt` 复用同一套口径：
+ *  · 一次性：at 已过 → 它这一生不会再有任何触发，该走就走；
+ *  · 循环类：endAt 已整体过去（复用 `endExclusive`，结束当天仍算活着）。
+ * 两个条件取或 —— once 带 endAt 时提前越界也算过期，反过来 once 过期与
+ * endAt 无关（它本来就没有「下一次」）。
+ *
+ * 停用的规则**不删**：用户手动关掉的东西不能在后台悄悄消失，这是最后一条
+ * 「还能找回的痕迹」；删除永远发生在它被重新启用并过完一生之后。
+ * `autoDelete` 未勾选（undefined）的也不删，与旧存档行为完全一致。
+ */
+export function pruneExpired(
+  items: RecurringItem[],
+  now: number,
+): { kept: RecurringItem[]; removedIds: string[] } {
+  const kept: RecurringItem[] = [];
+  const removedIds: string[] = [];
+  for (const item of items) {
+    const expired =
+      item.enabled &&
+      ((item.rule.kind === "once" && item.rule.at <= now) ||
+        (item.endAt !== null && now > endExclusive(item.endAt)));
+    if (item.enabled && item.autoDelete === true && expired) removedIds.push(item.id);
+    else kept.push(item);
+  }
+  return { kept, removedIds };
+}
+
 // ── 文案 ───────────────────────────────────────────────────────────
 
 const WEEKDAY_CN = ["日", "一", "二", "三", "四", "五", "六"];
@@ -380,7 +452,16 @@ export function describeRule(rule: RecurringRule): string {
       if (m % 60 === 0) return `每 ${m / 60} 小时`;
       return `每 ${m} 分钟`;
     }
+    case "once":
+      // 本地墙上时钟格式化，与其余三类显示「HH:mm」的口径一致
+      return `本次 ${clockOf(rule.at)}`;
   }
+}
+
+/** epoch ms → "HH:mm"（本地时间）。describeRule 里 once 与 describeNext 共用 */
+function clockOf(millis: number): string {
+  const d = new Date(millis);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
 /** 今日页卡片的一行：一条规则 + 它今天内下一次触发时刻 */
@@ -527,10 +608,14 @@ export function defaultRule(mode: RuleMode, now: number): RecurringRule {
       return { kind: "everyDays", days: 2, at: "08:00", anchorDay: startOfDay(now) };
     case "interval":
       return { kind: "interval", minutes: 45, anchor: now };
+    case "once":
+      // 默认一小时后：新建时不可能选出一个「已经错过」的时刻
+      return { kind: "once", at: now + 3_600_000 };
   }
 }
 
 export function ruleModeOf(rule: RecurringRule): RuleMode {
+  if (rule.kind === "once") return "once";
   if (rule.kind === "interval") return "interval";
   if (rule.kind === "everyDays") return "everyDays";
   return rule.weekdays.length === 0 ? "daily" : "weekly";
