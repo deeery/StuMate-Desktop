@@ -177,6 +177,16 @@ export const api = {
     invoke<{ version: number; links: NoteLink[] }>("note_links_load"),
   noteLinksSave: (links: NoteLink[]) => invoke<void>("note_links_save", { links }),
 
+  // ── AI 助手（v1.8.1-a）──────────────────────────────────────────
+  // 出网在 Rust 侧（native-tls，与云同步同一条路线），前端不直接 fetch，
+  // 免掉 WebView 里的 CORS 变数。返回 AI 的正文文本。
+  aiChat: (opts: {
+    baseUrl: string;
+    apiKey: string;
+    model: string;
+    messages: { role: string; content: string }[];
+  }) => invoke<string>("ai_chat", opts),
+
   // 备份
   backupExport: (modules: string[], path: string) =>
     invoke<string>("backup_export", { modules, path }),

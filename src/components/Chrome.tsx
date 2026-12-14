@@ -21,7 +21,9 @@
 import { useEffect, useState, type ComponentType } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { StuMateMark } from "./StuMateMark";
+import { toggleAiPanel, useAiPanelOpen } from "../ai/panel";
 import {
+  IconAI,
   IconBell,
   IconClose,
   IconKnowledge,
@@ -47,7 +49,8 @@ export type PageKey =
   | "knowledge"
   | "recurring"
   | "settings"
-  | "course";
+  | "course"
+  | "ai";
 
 interface IconProps {
   size?: number;
@@ -74,6 +77,7 @@ export const NAV: {
   { key: "notes", label: "便签", icon: IconNote },
   { key: "knowledge", label: "知识库", icon: IconKnowledge, experimental: true },
   { key: "recurring", label: "提醒", icon: IconBell },
+  { key: "ai", label: "AI", icon: IconAI },
   { key: "settings", label: "设置", icon: IconSettings },
 ];
 
@@ -101,10 +105,12 @@ export function BrandRow({ version, collapsed }: { version: string; collapsed: b
   );
 }
 
-/** 最小化 / 最大化 / 关闭。尺寸对齐原版：46×32，垂直居中在 52 高的页头里 */
+/** 最小化 / 最大化 / 关闭。尺寸对齐原版：46×32，垂直居中在 52 高的页头里。
+ *  v1.8.1-a：最小化左侧加 AI 按钮 —— 打开/收起右侧贴合面板，打开时带强调色身份。 */
 export function WindowControls() {
   const [maximized, setMaximized] = useState(false);
   const win = getCurrentWindow();
+  const aiOpen = useAiPanelOpen();
 
   useEffect(() => {
     let alive = true;
@@ -124,6 +130,13 @@ export function WindowControls() {
 
   return (
     <div className="win-controls">
+      <button
+        className={`ai-toggle${aiOpen ? " active" : ""}`}
+        title="AI 助手"
+        onClick={toggleAiPanel}
+      >
+        <IconAI size={14} />
+      </button>
       <button title="最小化" onClick={() => win.minimize()}>
         <IconMinus size={14} />
       </button>

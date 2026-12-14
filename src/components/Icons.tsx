@@ -84,6 +84,14 @@ export const IconBell = (p: IconProps) => (
   </Svg>
 );
 
+/** AI 助手：四角星 + 小伴星（「智能」的通用画法，线稿与全站一致） */
+export const IconAI = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M7 2.6l1.15 2.9L11.05 6.65l-2.9 1.15L7 10.7 5.85 7.8 2.95 6.65l2.9-1.15z" />
+    <path d="M11.8 9.4l.55 1.4 1.4.55-1.4.55-.55 1.4-.55-1.4-1.4-.55 1.4-.55z" />
+  </Svg>
+);
+
 export const IconPlus = (p: IconProps) => (
   <Svg {...p}>
     <path d="M8 3.5v9M3.5 8h9" />

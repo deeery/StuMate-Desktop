@@ -5,6 +5,7 @@
 //! 业务规则（周次解析、时间轴布局、导图派生、便签重排）落在前端的 `src/model/` 里，
 //! 用 vitest 钉住；这一层只负责「把数据安全地读出来、写回去」。
 
+mod ai;
 mod autostart;
 mod backup;
 mod db;
@@ -1060,6 +1061,7 @@ pub fn run() {
             app_info,
             splash_signal,
             debug_log,
+            ai::ai_chat,
             classes_list,
             class_save,
             class_delete,

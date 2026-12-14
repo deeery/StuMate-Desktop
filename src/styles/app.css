@@ -3966,3 +3966,329 @@ button.kb-caret:hover {
 button.kb-caret:focus-visible {
   outline: 1px solid var(--accent);
 }
+
+/* ── v1.8.1-a · AI 助手（标题栏按钮 / 右侧贴合面板 / AI 页）────────────
+ * 三个入口一个会话：标题栏最小化左侧的 AI 按钮（开合右侧贴合面板）、
+ * 侧栏「AI」一级页。会话状态在 ai/chat.ts 模块单例里，两边看到的同一段对话。
+ *
+ * 面板是 .app-body 的第三个孩子：通高、贴右缘（flex 拉伸 = 「共享高度」），
+ * 展开把页面压窄、收起宽度回 0。尺寸过渡沿用 .week-detail 的三硬点：
+ *   ① 外层只管宽度并 overflow:hidden 裁切；
+ *   ② 内容包固定宽 inner，动画期间不重排；
+ *   ③ 退场 keyframes 显式写 from；usePresence 兜底比 CSS 多留 40ms
+ *     （120ms 收回 + 40 = 160）。
+ * ─────────────────────────────────────────────────────────────── */
+
+:root {
+  --ai-dock-w: 420px;
+}
+
+/* 标题栏 AI 按钮：与窗口按钮同规格；打开时给强调色身份 */
+.win-controls button.ai-toggle.active {
+  background: var(--accent-tint);
+  color: var(--accent);
+}
+
+/* 右侧贴合面板 */
+.ai-dock {
+  width: 0;
+  flex: 0 0 auto;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border-left: 1px solid var(--outline);
+  animation: ai-dock-in var(--dur-panel) var(--ease-panel) both;
+}
+
+.ai-dock.leaving {
+  animation: ai-dock-out var(--dur-exit) var(--ease-accel) both;
+}
+
+@keyframes ai-dock-in {
+  from {
+    width: 0;
+  }
+  to {
+    width: var(--ai-dock-w);
+  }
+}
+
+@keyframes ai-dock-out {
+  from {
+    width: var(--ai-dock-w);
+  }
+  to {
+    width: 0;
+  }
+}
+
+/* 固定宽内容：宽度动画期间它不动，只是被外层裁切 */
+.ai-dock-inner {
+  width: var(--ai-dock-w);
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.ai-dock-head {
+  flex: 0 0 var(--topbar-height);
+  height: var(--topbar-height);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px 0 14px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--outline);
+  color: var(--accent);
+}
+
+.ai-dock-title {
+  flex: 1;
+  font-size: var(--fs-md);
+  font-weight: 600;
+  color: var(--on-surface);
+}
+
+/* ── 聊天体（面板与 AI 页共用）────────────────────────────────── */
+
+.ai-chat {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.ai-msgs {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+}
+
+.ai-msg {
+  max-width: 94%;
+  padding: 8px 12px;
+  border-radius: var(--radius-card);
+  font-size: var(--fs-md);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.ai-msg.user {
+  align-self: flex-end;
+  background: var(--accent-tint);
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+.ai-msg.assistant {
+  align-self: flex-start;
+  background: var(--surface);
+  border: 1px solid var(--outline);
+}
+
+.ai-msg.assistant.error {
+  background: var(--error-tint);
+  border-color: color-mix(in srgb, var(--error) 40%, transparent);
+  color: var(--error);
+}
+
+/* 助手一条消息 = 文本泡 + 修改计划卡，纵向排成一列 */
+.ai-msg-group {
+  max-width: 100%;
+  align-self: flex-start;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ai-typing {
+  align-self: flex-start;
+  font-size: var(--fs-sm);
+  color: var(--on-surface-faint);
+  padding: 2px 2px;
+  animation: ai-pulse 1.2s var(--ease-fluent) infinite;
+}
+
+@keyframes ai-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+
+/* 欢迎态与建议块 */
+.ai-welcome {
+  margin: auto;
+  padding: 28px 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  text-align: center;
+  color: var(--on-surface-variant);
+  font-size: var(--fs-sm);
+  line-height: 1.7;
+}
+
+.ai-welcome strong {
+  font-size: var(--fs-md);
+  color: var(--on-surface);
+}
+
+.ai-welcome > svg {
+  color: var(--accent);
+}
+
+.ai-chips {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  margin-top: 6px;
+  max-width: 320px;
+}
+
+.ai-chip {
+  padding: 7px 12px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--outline-strong);
+  background: var(--surface);
+  color: var(--on-surface-variant);
+  font-size: var(--fs-sm);
+  text-align: left;
+  transition: background var(--dur-fast) var(--ease-fluent),
+    color var(--dur-fast) var(--ease-fluent);
+}
+
+.ai-chip:hover {
+  background: var(--accent-hover);
+  color: var(--on-surface);
+}
+
+/* ── 修改计划卡（AI 的每个改动意图都先停在这里等人确认）────────── */
+
+.ai-plan {
+  width: 100%;
+  max-width: 94%;
+  align-self: flex-start;
+  padding: 10px 12px;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--outline-strong);
+  background: var(--surface2);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ai-plan-title {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--on-surface);
+}
+
+.ai-plan-item {
+  padding: 6px 9px;
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  border: 1px solid var(--outline);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ai-plan-item.danger {
+  border-color: color-mix(in srgb, var(--error) 36%, transparent);
+}
+
+.ai-plan-kind {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.ai-plan-kind.danger {
+  color: var(--error);
+}
+
+.ai-plan-detail {
+  font-size: var(--fs-sm);
+  color: var(--on-surface-variant);
+  line-height: 1.55;
+}
+
+.ai-plan-skip {
+  font-size: var(--fs-xs);
+  color: var(--warning);
+}
+
+.ai-plan-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.ai-plan-state {
+  font-size: var(--fs-xs);
+  color: var(--on-surface-faint);
+}
+
+.ai-plan-state.ok {
+  color: var(--success);
+}
+
+/* ── 输入区 ───────────────────────────────────────────────────── */
+
+.ai-composer {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 10px 12px 12px;
+  background: var(--surface);
+  border-top: 1px solid var(--outline);
+}
+
+.ai-input {
+  flex: 1;
+  resize: none;
+  /* .input 基类是 30px 单行；textarea 要多行，盖掉高度与内边距 */
+  height: auto;
+  min-height: 58px;
+  padding: 8px 10px;
+  line-height: 1.55;
+}
+
+.ai-clear {
+  flex: 0 0 auto;
+}
+
+/* ── 「AI」一级页：聊天体装进一张外卡、限宽居中 ─────────────────── */
+
+.ai-page {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: var(--page-padding);
+}
+
+.ai-page .ai-chat {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  max-width: 760px;
+  margin: 0 auto;
+  background: var(--bg);
+  border: 1px solid var(--outline);
+  border-radius: var(--radius-card);
+  overflow: hidden;
+}

@@ -9,6 +9,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, errorText, onCheckNow, onCloseRequested, type AppInfo } from "./api";
 import { Sidebar, WindowControls, type PageKey } from "./components/Chrome";
+import { AiDock } from "./components/AiDock";
+import { setAiRuntime } from "./ai/chat";
 import { Checkbox, Dialog, ToastHost, type ToastMessage } from "./components/ui";
 import { usePresence } from "./components/Presence";
 import { ReminderBanner } from "./components/ReminderBanner";
@@ -32,6 +34,7 @@ import { NotesPage } from "./pages/NotesPage";
 import { KnowledgePage } from "./pages/KnowledgePage";
 import { RecurringPage } from "./pages/RecurringPage";
 import { CourseSpacePage } from "./pages/CourseSpacePage";
+import { AiPage } from "./pages/AiPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { sanitizeSegment } from "./model/vault";
 
@@ -246,7 +249,7 @@ export default function App() {
   useEffect(() => {
     if (!info || startApplied.current) return;
     startApplied.current = true;
-    const allowed: PageKey[] = ["today", "week", "notes", "knowledge", "recurring", "settings"];
+    const allowed: PageKey[] = ["today", "week", "notes", "knowledge", "recurring", "ai", "settings"];
     const fromUrl = new URLSearchParams(window.location.search).get("page");
     const target = (fromUrl ?? info.startPage) as PageKey | null;
     if (target && allowed.includes(target)) setPage(target);
@@ -445,6 +448,7 @@ export default function App() {
         "4": "knowledge",
         "5": "settings",
         "6": "recurring",
+        "7": "ai",
       };
       const target = map[e.key];
       if (!target) return;
@@ -455,6 +459,20 @@ export default function App() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [knowledgeOn]);
+
+  // AI 助手（v1.8.1-a）：把当前数据与回调递给会话服务。刻意不带 deps ——
+  // 每次渲染都换上最新闭包，AI 发消息与应用计划时拿到的永远是当下这份
+  // classes / prefs（用户刚在页面上改完，AI 下一句就能看见）。
+  useEffect(() => {
+    // 启动期 prefs 还没拉到时先不注册 —— 反正那几帧里没有任何入口能发消息
+    if (!prefs) return;
+    setAiRuntime({
+      getClasses: () => classes,
+      getPrefs: () => prefs,
+      reloadClasses,
+      toast,
+    });
+  });
 
   if (bootError) {
     return (
@@ -583,9 +601,13 @@ export default function App() {
                 <KnowledgeLocked onOpenSettings={() => setPage("settings")} />
               ))}
             {page === "recurring" && <RecurringPage ctx={ctx} />}
+            {page === "ai" && <AiPage />}
             {page === "settings" && <SettingsPage ctx={ctx} onNavigate={setPage} />}
           </div>
         </main>
+        {/* v1.8.1-a：右侧 AI 贴合面板。app-body 的第三个孩子 —— 通高、贴右缘，
+            展开时把页面压窄，收起时宽度回 0（尺寸过渡见 app.css AI 段）。 */}
+        <AiDock />
       </div>
       {closePresence.mounted ? (
         <CloseConfirmDialog
