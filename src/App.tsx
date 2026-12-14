@@ -470,6 +470,7 @@ export default function App() {
       getClasses: () => classes,
       getPrefs: () => prefs,
       reloadClasses,
+      setPref,
       toast,
     });
   });

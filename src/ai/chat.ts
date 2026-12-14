@@ -29,6 +29,9 @@ export interface AiRuntime {
   getClasses: () => ClassEntity[];
   getPrefs: () => Prefs;
   reloadClasses: () => Promise<void>;
+  /** 与设置页 ctx.setPref 同一条路：写库 + 刷新 App 内存状态。AI 落设置必须走它，
+   *  直接调底层 api.setPref 只写库不刷状态，界面会像「没应用」一样纹丝不动 */
+  setPref: (key: string, value: unknown) => Promise<void>;
   toast: (text: string, tone?: "info" | "error") => void;
 }
 
@@ -132,7 +135,8 @@ export async function applyAiPlan(messageId: number): Promise<void> {
         await api.deleteClass(action.before.id);
         touchedClasses = true;
       } else {
-        await api.setPref(action.key, action.after);
+        // 设置：走 ctx.setPref 同款（写库 + 刷 App 状态），不能只碰底层 api
+        await rt.setPref(action.key, action.after);
       }
       applied++;
     }

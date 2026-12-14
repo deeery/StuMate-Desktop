@@ -176,14 +176,30 @@ export function buildPlan(rawActions: unknown[], classes: ClassEntity[], prefs: 
         skipped.push("一条课程修改缺少内容，已丢弃");
         continue;
       }
-      const title = String(c.title ?? "").trim();
+
+      // 定位改前：优先 id；id 没命中且带了课程名、名字恰好唯一命中时按名字匹配。
+      // 提示词要求「只给需要设置的字段」，所以模型改课时**经常不带 title** ——
+      // 定位到改前后用改前的课程名补上，不能因为缺 title 就把整条意图丢掉。
+      const id = Math.floor(Number(c.id) || 0);
+      let before = id > 0 ? (classes.find((x) => x.id === id) ?? null) : null;
+      let title = String(c.title ?? "").trim();
+      let matched = "";
+      if (!before && title) {
+        const byName = classes.filter((x) => x.title === title);
+        if (byName.length === 1) {
+          before = byName[0];
+          matched = "按课程名匹配（AI 给的 id 不存在）";
+        }
+      }
+      if (!title && before) title = before.title;
+
+      if (!title) {
+        skipped.push("一条课程修改没有课程名，也没法按 id 定位到已有课程，已丢弃");
+        continue;
+      }
       const day = normDay(c.dayOfWeek);
       const start = normTime(c.startTime);
       const end = normTime(c.endTime);
-      if (!title) {
-        skipped.push("一条课程修改没有课程名，已丢弃");
-        continue;
-      }
       if (!day) {
         skipped.push(`「${title}」的星期不认识（${String(c.dayOfWeek)}），已丢弃`);
         continue;
@@ -207,17 +223,6 @@ export function buildPlan(rawActions: unknown[], classes: ClassEntity[], prefs: 
       if (c.weeks !== undefined) picked.weeks = String(c.weeks ?? "").trim();
       if (c.date !== undefined) picked.date = String(c.date ?? "").trim();
 
-      // 定位改前：优先 id；id 找不到且课程名恰好只命中一门时按名字匹配
-      const id = Math.floor(Number(c.id) || 0);
-      let before = id > 0 ? (classes.find((x) => x.id === id) ?? null) : null;
-      let matched = before ? `按 id ${id}` : "";
-      if (!before && title) {
-        const byName = classes.filter((x) => x.title === title);
-        if (byName.length === 1) {
-          before = byName[0];
-          matched = "按课程名匹配";
-        }
-      }
       if (before) {
         actions.push({
           kind: "class.save",
@@ -231,7 +236,7 @@ export function buildPlan(rawActions: unknown[], classes: ClassEntity[], prefs: 
             deletedAt: 0,
           },
         });
-        if (matched) skipped.push(`「${title}」${matched}（AI 给的 id 不对）`);
+        if (matched) skipped.push(`「${title}」${matched}`);
       } else {
         actions.push({
           kind: "class.save",

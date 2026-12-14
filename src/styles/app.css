@@ -3991,7 +3991,11 @@ button.kb-caret:focus-visible {
 
 /* 右侧贴合面板 */
 .ai-dock {
-  width: 0;
+  /* 宽度基准是 --ai-dock-w（:root 默认 420，AiDock 按用户拖拽写入行内变量）。
+     进场动画用 backwards 兜住起点，动画结束后落回这条声明 —— 拖拽改变量时
+     宽度即时生效，不依赖填充帧的解析时机 */
+  width: var(--ai-dock-w);
+  position: relative;
   flex: 0 0 auto;
   min-height: 0;
   overflow: hidden;
@@ -3999,11 +4003,43 @@ button.kb-caret:focus-visible {
   flex-direction: column;
   background: var(--surface);
   border-left: 1px solid var(--outline);
-  animation: ai-dock-in var(--dur-panel) var(--ease-panel) both;
+  animation: ai-dock-in var(--dur-panel) var(--ease-panel) backwards;
 }
 
 .ai-dock.leaving {
   animation: ai-dock-out var(--dur-exit) var(--ease-accel) both;
+}
+
+/* 左缘拖拽手柄：向外扩张就是拽它。命中区 6px，视觉上只在悬停/拖拽时亮线 */
+.ai-dock-resizer {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 6px;
+  cursor: col-resize;
+  z-index: 2;
+}
+
+.ai-dock-resizer::after {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: transparent;
+  transition: background var(--dur-fast) var(--ease-fluent);
+}
+
+.ai-dock-resizer:hover::after,
+.ai-dock.dragging .ai-dock-resizer::after {
+  background: var(--accent);
+}
+
+.ai-dock.dragging {
+  user-select: none;
+  cursor: col-resize;
 }
 
 @keyframes ai-dock-in {

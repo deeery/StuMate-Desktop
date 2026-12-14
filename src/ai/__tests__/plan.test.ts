@@ -92,6 +92,27 @@ describe("buildPlan · class.save", () => {
     expect(a.after.startTime).toBe("09:00");
   });
 
+  it("只带 id 不带 title（模型省略未变字段）→ 用改前的课程名补齐，不丢弃", () => {
+    const plan = buildPlan(
+      [
+        {
+          type: "class.save",
+          class: { id: 3, dayOfWeek: "Wednesday", startTime: "14:00", endTime: "15:30", room: "B203" },
+        },
+      ],
+      CLASSES,
+      makePrefs(),
+    );
+    expect(plan.actions).toHaveLength(1);
+    const a = plan.actions[0];
+    if (a.kind !== "class.save") return expect.unreachable();
+    expect(a.before!.id).toBe(3);
+    expect(a.after.title).toBe("高数");
+    expect(a.after.uid).toBe("u-3");
+    expect(a.after.room).toBe("B203");
+    expect(plan.skipped).toEqual([]);
+  });
+
   it("id 不存在但课程名唯一命中时按名字匹配，并留说明", () => {
     const plan = buildPlan(
       [
