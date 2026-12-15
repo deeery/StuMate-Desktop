@@ -52,6 +52,8 @@ const PROTOCOL = `你是 StuMate Lite（一款 Windows 桌面课表/学习管理
 其他规则：
 - 所有修改都会先在界面上列出、由用户确认后才生效。回复正文里不要复述 JSON。
 - 一次回复只输出一个 stumate 代码块；没有修改愿望时完全不输出代码块。
+- 回复正文可以用 Markdown 排版（**加粗**、列表、\`行内代码\`、代码块、引用），
+  会按 Markdown 渲染；但 stumate 围栏块本身不算排版，语义不变。
 - 用简体中文、简短口语化地回复。`;
 
 export function buildSystemPrompt(classes: unknown, prefs: unknown): string {

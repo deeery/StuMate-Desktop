@@ -7,6 +7,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { IconAI } from "./Icons";
+import { Markdown } from "./Markdown";
 import { applyAiPlan, dismissAiPlan, sendAiMessage, useAiChat, clearAiChat, type AiChatMessage } from "../ai/chat";
 import { describeAction } from "../ai/plan";
 
@@ -104,7 +105,12 @@ function AiMessageGroup({ msg }: { msg: AiChatMessage }) {
   }
   return (
     <div className="ai-msg-group">
-      {msg.text ? <div className="ai-msg assistant">{msg.text}</div> : null}
+      {/* v1.8.1-c：助手正文走 Markdown 渲染（用户消息保持纯文本原样） */}
+      {msg.text ? (
+        <div className="ai-msg assistant">
+          <Markdown text={msg.text} />
+        </div>
+      ) : null}
       {msg.plan ? <AiPlanCard msg={msg} /> : null}
     </div>
   );
