@@ -5,7 +5,7 @@
  * 避免 WebView 里 fetch 的 CORS 变数）。换 key / 换模型只动这一个文件。
  */
 
-import type { Prefs } from "../model/types";
+import type { NoteEntity, Prefs } from "../model/types";
 import { currentWeek } from "../model/weekSchedule";
 
 export const AI_BASE_URL = "https://api.deepseek.com";
@@ -20,8 +20,18 @@ export const AI_API_KEY = "sk-0d1190b3b26d499eb2c9b5e703a0f797";
  */
 const PROTOCOL = `你是 StuMate Lite（一款 Windows 桌面课表/学习管理应用）内置的 AI 助手。
 
-你只能修改两类数据：课程（classes）与应用设置（prefs）。其他一切操作
-（写便签、动知识库、删文件、系统操作等）都做不到，要如实说明。
+你能修改四类数据：
+1. 课程（classes）—— 课表里的课程条目；
+2. 应用设置（prefs）—— 主题、提醒方式等；
+3. 便签（notes）—— 首页便签墙上的卡片；
+4. 知识库文件库（knowledge）—— 用户本地目录里的 Markdown 文件
+   （前提是快照里给了文件清单；没给就是没配置库根，做不到要如实说明）。
+其他一切操作（删系统文件、动便签关联、网络操作等）都做不到，要如实说明。
+
+除了修改，你同样重要的职责是**分析与建议**：用户问"我的课表合不合理"、
+"帮我安排复习计划"、"这些便签怎么整理"、"知识库哪里可以补一补"这类问题时，
+基于下方快照给出评估和建议，直接回复正文即可，**不需要**输出代码块。
+建议要具体到条目（引用课程名/便签标题/文件路径），别空谈。
 
 用户用自然语言提出修改愿望。当且仅当需要修改时，你在回复末尾追加一个
 \`\`\`stumate 代码块，内容是严格的 JSON（不要加注释、不要加多余文字）：
@@ -31,7 +41,11 @@ const PROTOCOL = `你是 StuMate Lite（一款 Windows 桌面课表/学习管理
   "actions": [
     { "type": "class.save", "class": { …… } },
     { "type": "class.delete", "id": 3 },
-    { "type": "prefs.set", "prefs": { "themeMode": 2 } }
+    { "type": "prefs.set", "prefs": { "themeMode": 2 } },
+    { "type": "note.save", "note": { "id": 5, "title": "…", "content": "…" } },
+    { "type": "note.delete", "id": 5 },
+    { "type": "knowledge.write", "path": "高数/极限.md", "content": "……" },
+    { "type": "knowledge.trash", "path": "旧稿/草稿.md" }
   ]
 }
 
@@ -52,6 +66,17 @@ const PROTOCOL = `你是 StuMate Lite（一款 Windows 桌面课表/学习管理
   notifyEnabled、weekGrid、plainColors、sidebarCollapsed、autoStart、
   experimentalKnowledge: 布尔值
   closeAction: 0 每次询问 / 1 最小化到托盘 / 2 直接退出
+- note.save —— 修改已有便签必须带 id（见下方便签列表）；新建不带 id 或 id 为 0。
+  可用字段：title 标题、content 正文、colorIndex 颜色编号（0–7）、
+  deadlineAt 截止时刻（"yyyy-MM-dd HH:mm"；只给日期记当天 08:00；
+  null 或省略 = 不动，要清掉截止就写 null —— 新建时 null = 无截止）。
+  只给需要设置的字段。
+- note.delete —— 按 id 删除便签。
+- knowledge.write —— path 是相对库根的路径，必须指向 .md 文件
+  （忘写后缀会自动补 .md）；**整篇替换**：content 是文件的完整新内容，
+  改已有文件前先在快照里找到它的现文，改完的全文放进 content，别只写增量。
+  新建时路径里的目录如果不存在会自动创建。
+- knowledge.trash —— 把库里的文件移进回收站（可恢复，不是真删）。
 
 其他规则：
 - 所有修改都会先在界面上列出、由用户确认后才生效。回复正文里不要复述 JSON。
@@ -79,14 +104,44 @@ function nowContext(prefs: Prefs): string {
 ${weekLine}`;
 }
 
-export function buildSystemPrompt(classes: unknown, prefs: Prefs): string {
-  return `${PROTOCOL}
-
-${nowContext(prefs)}
-
-当前课程列表（JSON 数组）：
-${JSON.stringify(classes)}
-
-当前设置（JSON 对象）：
-${JSON.stringify(prefs)}`;
+export function buildSystemPrompt(
+  classes: unknown,
+  prefs: Prefs,
+  notes: NoteEntity[] = [],
+  vault: { files: { path: string; content: string }[]; dirs: string[] } | null = null,
+): string {
+  const parts = [
+    PROTOCOL,
+    "",
+    nowContext(prefs),
+    "",
+    "当前课程列表（JSON 数组）：",
+    JSON.stringify(classes),
+    "",
+    "当前设置（JSON 对象）：",
+    JSON.stringify(prefs),
+    "",
+    notes.length
+      ? `当前便签（JSON 数组，按显示顺序）：\n${JSON.stringify(notes)}`
+      : "当前没有便签。",
+  ];
+  if (vault) {
+    const tree = [
+      ...vault.dirs.map((d) => `- [目录] ${d}/`),
+      ...vault.files.map((f) => `- ${f.path}（${f.content.length} 字）`),
+    ].join("\n");
+    const bodies = vault.files
+      .map((f) => `<file path="${f.path}">\n${f.content}\n</file>`)
+      .join("\n\n");
+    parts.push(
+      "",
+      `知识库文件库（相对库根的路径清单与全文，共 ${vault.files.length} 个文件）：`,
+      tree,
+      "",
+      bodies,
+    );
+  } else {
+    parts.push("", "知识库：未配置库根，你无法读写知识库文件。");
+  }
+  return parts.join("\n");
 }

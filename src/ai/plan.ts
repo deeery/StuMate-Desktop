@@ -8,7 +8,13 @@
  * 全文件无副作用、无 api 依赖 —— vitest 直接测。
  */
 
-import { EMPTY_CLASS, type ClassEntity, type Prefs } from "../model/types";
+import {
+  EMPTY_CLASS,
+  EMPTY_NOTE,
+  type ClassEntity,
+  type NoteEntity,
+  type Prefs,
+} from "../model/types";
 import { DAY_NAMES } from "../model/today";
 
 export const DAY_CN: Record<string, string> = {
@@ -74,7 +80,12 @@ export const PREF_SPECS: PrefSpec[] = [
 export type AiPlanAction =
   | { kind: "class.save"; before: ClassEntity | null; after: ClassEntity }
   | { kind: "class.delete"; before: ClassEntity }
-  | { kind: "prefs.set"; key: string; label: string; before: unknown; after: unknown };
+  | { kind: "prefs.set"; key: string; label: string; before: unknown; after: unknown }
+  | { kind: "note.save"; before: NoteEntity | null; after: NoteEntity }
+  | { kind: "note.delete"; before: NoteEntity }
+  /** 整篇写入一个知识库文件；`before` 为 null = 新建 */
+  | { kind: "knowledge.write"; path: string; before: { chars: number } | null; content: string }
+  | { kind: "knowledge.trash"; path: string };
 
 export interface AiPlan {
   actions: AiPlanAction[];
@@ -99,10 +110,74 @@ function normDay(raw: unknown): string | null {
   return DAY_ALIASES[s] ?? null;
 }
 
+const DATE_RE = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?$/;
+
+/**
+ * 便签截止时刻归一化：null / 空串 / "清除" → 0（取消截止）；
+ * "yyyy-MM-dd HH:mm" 精确到分；"yyyy-MM-dd" 记当天 08:00。
+ * 返回 undefined = 模型没提这个字段；null = 提了但格式非法。
+ */
+export function normDeadline(raw: unknown): number | undefined | null {
+  if (raw === undefined) return undefined;
+  if (raw === null || raw === "" || raw === 0) return 0;
+  const s = String(raw).trim();
+  if (/^(无|清除|取消|不设)$/.test(s)) return 0;
+  const m = DATE_RE.exec(s);
+  if (!m) return null;
+  const y = Number(m[1]);
+  const mo = Number(m[2]) - 1;
+  const d = Number(m[3]);
+  const h = m[4] !== undefined ? Number(m[4]) : 8;
+  const mi = m[5] !== undefined ? Number(m[5]) : 0;
+  const t = new Date(y, mo, d, h, mi, m[6] !== undefined ? Number(m[6]) : 0).getTime();
+  return Number.isFinite(t) ? t : null;
+}
+
+/** 截止时刻的人话格式（预览卡用） */
+export function fmtDeadline(ms: number): string {
+  if (!ms) return "（无截止）";
+  const d = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+const NOTE_COLORS = 8;
+
+/**
+ * 知识库路径归一化：反斜杠→正斜杠、剥掉首尾斜杠与空白、拒绝 `..` 与
+ * 隐藏段（`.` 开头，含 `.trash/`）、拒绝空段。只允许落在库子树内，
+ * 与 Rust `safe_join` 的语义对齐 —— 但这里先挡一道，别让坏路径进预览卡。
+ */
+export function normVaultPath(raw: unknown): string | null {
+  const s = String(raw ?? "").trim().replaceAll("\\", "/");
+  if (!s) return null;
+  const segs = s.split("/").filter((seg) => seg !== "" && seg !== ".");
+  if (segs.length === 0) return null;
+  if (segs.some((seg) => seg === ".." || seg.startsWith("."))) return null;
+  let p = segs.join("/");
+  // 知识库一知识一 .md：模型忘写后缀时补上，别因此丢一条意图
+  if (!p.toLowerCase().endsWith(".md")) p = `${p}.md`;
+  return p;
+}
+
 /** 课程的一行摘要：「高数 · 周一 08:00–09:40 · A101」 */
 export function classSummary(c: ClassEntity): string {
   const place = c.room ? ` · ${c.room}` : "";
   return `${c.title || "(未命名)"} · ${DAY_CN[c.dayOfWeek] ?? c.dayOfWeek} ${c.startTime}–${c.endTime}${place}`;
+}
+
+/** 便签的一行摘要：「背单词 · 128 字 · 截止 12-20 08:00」 */
+export function noteSummary(n: NoteEntity): string {
+  const parts = [n.title || "(无标题)"];
+  if (n.content) parts.push(`${n.content.length} 字`);
+  if (n.deadlineAt) parts.push(`截止 ${fmtDeadline(n.deadlineAt)}`);
+  return parts.join(" · ");
+}
+
+/** 预览卡里的一段内容预览：掐头去尾压到一行 */
+function firstLine(text: string, max = 48): string {
+  const s = text.replace(/\s+/g, " ").trim();
+  return s.length > max ? `${s.slice(0, max)}…` : s;
 }
 
 function fieldLine(name: string, from: string, to: string): string {
@@ -120,6 +195,48 @@ export function describeAction(a: AiPlanAction): { title: string; danger?: boole
       title: "修改设置",
       detail: [fieldLine(spec.label, spec.format(a.before), spec.format(a.after))],
     };
+  }
+  if (a.kind === "note.delete") {
+    return { title: "删除便签", danger: true, detail: [noteSummary(a.before)] };
+  }
+  if (a.kind === "knowledge.trash") {
+    return { title: "知识文件移入回收站", danger: true, detail: [a.path] };
+  }
+  if (a.kind === "knowledge.write") {
+    const preview = firstLine(a.content);
+    const detail = [`文件：${a.path}`, `内容 ${a.content.length} 字`, preview ? `开头：${preview}` : "（空内容）"];
+    if (a.before) {
+      detail.unshift(fieldLine("原文", `${a.before.chars} 字`, `${a.content.length} 字（整篇替换）`));
+      return { title: "替换知识文件", danger: true, detail };
+    }
+    return { title: "新建知识文件", detail };
+  }
+  if (a.kind === "note.save") {
+    const before = a.before;
+    if (!before) {
+      const n = a.after;
+      const detail = [`标题：${n.title || "(无标题)"}`];
+      if (n.content) detail.push(`内容：${firstLine(n.content)}${n.content.length > 60 ? `…（共 ${n.content.length} 字）` : ""}`);
+      if (n.deadlineAt) detail.push(`截止：${fmtDeadline(n.deadlineAt)}`);
+      detail.push(`颜色：色卡 ${(n.colorIndex % NOTE_COLORS) + 1}/${NOTE_COLORS}`);
+      return { title: "新增便签", detail };
+    }
+    const detail: string[] = [];
+    if (before.title !== a.after.title) detail.push(fieldLine("标题", before.title || "(无标题)", a.after.title || "(无标题)"));
+    if (before.content !== a.after.content) {
+      const from = before.content ? `${before.content.length} 字` : "（空）";
+      const to = a.after.content ? `${a.after.content.length} 字` : "（空）";
+      detail.push(fieldLine("内容", from, to));
+      detail.push(`新内容开头：${firstLine(a.after.content) || "（空）"}`);
+    }
+    if (before.colorIndex !== a.after.colorIndex) {
+      detail.push(fieldLine("颜色", `色卡 ${(before.colorIndex % NOTE_COLORS) + 1}`, `色卡 ${(a.after.colorIndex % NOTE_COLORS) + 1}`));
+    }
+    if (before.deadlineAt !== a.after.deadlineAt) {
+      detail.push(fieldLine("截止", fmtDeadline(before.deadlineAt), fmtDeadline(a.after.deadlineAt)));
+    }
+    if (detail.length === 0) detail.push("内容没有实际变化");
+    return { title: "修改便签", detail };
   }
   const before = a.before;
   if (!before) {
@@ -157,8 +274,18 @@ export function describeAction(a: AiPlanAction): { title: string; danger?: boole
 /**
  * 把 AI 吐回的原始 actions 数组归一化。
  * 不认识的、形状不对的、值非法的一律**丢弃并记原因**，绝不猜。
+ *
+ * `notes` 是当前便签全量；`vaultPaths` 是知识库文件库的路径清单
+ * （null = 知识库不可用，通常是没配库根 —— 知识类意图一律丢弃并说明）。
  */
-export function buildPlan(rawActions: unknown[], classes: ClassEntity[], prefs: Prefs): AiPlan {
+export function buildPlan(
+  rawActions: unknown[],
+  classes: ClassEntity[],
+  prefs: Prefs,
+  notes: NoteEntity[] = [],
+  vaultPaths: string[] | null = null,
+  vaultChars: Map<string, number> = new Map(),
+): AiPlan {
   const actions: AiPlanAction[] = [];
   const skipped: string[] = [];
 
@@ -297,6 +424,117 @@ export function buildPlan(rawActions: unknown[], classes: ClassEntity[], prefs: 
       continue;
     }
 
+    if (type === "note.save") {
+      const n = (raw.note ?? raw.entity) as Record<string, unknown> | undefined;
+      if (!n || typeof n !== "object") {
+        skipped.push("一条便签修改缺少内容，已丢弃");
+        continue;
+      }
+      const id = Math.floor(Number(n.id) || 0);
+      let before = id > 0 ? (notes.find((x) => x.id === id) ?? null) : null;
+      let title = String(n.title ?? "").trim();
+      let matched = "";
+      if (!before && title) {
+        const byName = notes.filter((x) => x.title === title);
+        if (byName.length === 1) {
+          before = byName[0];
+          matched = "按便签标题匹配（AI 给的 id 不存在）";
+        }
+      }
+      if (!title && before) title = before.title;
+      if (!title) {
+        skipped.push("一条便签修改没有标题，也没法按 id 定位到已有便签，已丢弃");
+        continue;
+      }
+
+      const picked: Partial<NoteEntity> = { title };
+      if (n.content !== undefined) picked.content = String(n.content ?? "");
+      if (n.colorIndex !== undefined) {
+        const ci = Math.floor(Number(n.colorIndex));
+        if (!Number.isFinite(ci) || ci < 0 || ci >= NOTE_COLORS) {
+          skipped.push(`便签「${title}」的颜色编号越界（${String(n.colorIndex)}，0–${NOTE_COLORS - 1}），已丢弃`);
+          continue;
+        }
+        picked.colorIndex = ci;
+      }
+      const deadline = normDeadline(n.deadlineAt ?? n.deadline);
+      if (deadline === null) {
+        skipped.push(`便签「${title}」的截止时间格式不对（${String(n.deadlineAt ?? n.deadline)}，要 yyyy-MM-dd [HH:mm]），已丢弃`);
+        continue;
+      }
+      if (deadline !== undefined) picked.deadlineAt = deadline;
+
+      if (before) {
+        actions.push({
+          kind: "note.save",
+          before,
+          after: { ...before, ...picked, id: before.id, uid: before.uid, updatedAt: Date.now(), deletedAt: 0 },
+        });
+        if (matched) skipped.push(`「${title}」${matched}`);
+      } else {
+        // 新便签排最上面：与 NotesPage 的「取当前最小 position - 1」同一手法
+        const minPos = notes.length ? Math.min(...notes.map((x) => x.position)) : 0;
+        actions.push({
+          kind: "note.save",
+          before: null,
+          after: {
+            ...EMPTY_NOTE,
+            ...picked,
+            id: 0,
+            uid: "",
+            position: minPos - 1,
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+            deletedAt: 0,
+          },
+        });
+      }
+      continue;
+    }
+
+    if (type === "note.delete") {
+      const id = Math.floor(Number(raw.id) || 0);
+      const before = id > 0 ? (notes.find((x) => x.id === id) ?? null) : null;
+      if (!before) {
+        skipped.push(`要删除的便签 id ${raw.id ?? "(空)"} 不存在，已丢弃`);
+        continue;
+      }
+      actions.push({ kind: "note.delete", before });
+      continue;
+    }
+
+    if (type === "knowledge.write" || type === "knowledge.trash") {
+      if (vaultPaths === null) {
+        skipped.push("知识库还没配置库根，AI 动不了文件库，该意图已丢弃");
+        continue;
+      }
+      const path = normVaultPath(raw.path ?? (raw.file as Record<string, unknown> | undefined)?.path);
+      if (!path) {
+        skipped.push(`一条知识库指令的路径不合法（${String(raw.path ?? "(空)")}），已丢弃`);
+        continue;
+      }
+      const exists = vaultPaths.includes(path);
+      if (type === "knowledge.trash") {
+        if (!exists) {
+          skipped.push(`要移入回收站的文件「${path}」在库清单里不存在，已丢弃`);
+          continue;
+        }
+        actions.push({ kind: "knowledge.trash", path });
+        continue;
+      }
+      if (raw.content === undefined || typeof raw.content !== "string") {
+        skipped.push(`写入「${path}」缺 content 字符串，已丢弃`);
+        continue;
+      }
+      actions.push({
+        kind: "knowledge.write",
+        path,
+        before: exists ? { chars: vaultChars.get(path) ?? 0 } : null,
+        content: raw.content,
+      });
+      continue;
+    }
+
     skipped.push(`不认识的指令类型「${type || "(空)"}」，已丢弃`);
   }
 
@@ -312,6 +550,9 @@ export function parseAssistantReply(
   content: string,
   classes: ClassEntity[],
   prefs: Prefs,
+  notes: NoteEntity[] = [],
+  vaultPaths: string[] | null = null,
+  vaultChars: Map<string, number> = new Map(),
 ): { text: string; plan: AiPlan } {
   const empty: AiPlan = { actions: [], skipped: [] };
   const fence = /```(?:stumate|json)\s*([\s\S]*?)```/gi;
@@ -330,7 +571,7 @@ export function parseAssistantReply(
   }
 
   if (rawObj && Array.isArray(rawObj.actions)) {
-    const plan = buildPlan(rawObj.actions as unknown[], classes, prefs);
+    const plan = buildPlan(rawObj.actions as unknown[], classes, prefs, notes, vaultPaths, vaultChars);
     const blockReply = typeof rawObj.reply === "string" ? rawObj.reply.trim() : "";
     const parts = [outside.trim(), blockReply].filter(Boolean);
     return { text: parts.join("\n"), plan };

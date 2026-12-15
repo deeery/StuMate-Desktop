@@ -469,7 +469,9 @@ export default function App() {
     setAiRuntime({
       getClasses: () => classes,
       getPrefs: () => prefs,
+      getNotes: () => notes,
       reloadClasses,
+      reloadNotes,
       setPref,
       toast,
     });

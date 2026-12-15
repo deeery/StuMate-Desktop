@@ -7,8 +7,8 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { buildPlan, parseAssistantReply, PREF_SPECS } from "../plan";
-import { EMPTY_CLASS, type ClassEntity, type Prefs } from "../../model/types";
+import { buildPlan, normVaultPath, parseAssistantReply, PREF_SPECS } from "../plan";
+import { EMPTY_CLASS, EMPTY_NOTE, type ClassEntity, type NoteEntity, type Prefs } from "../../model/types";
 
 function makePrefs(over: Partial<Prefs> = {}): Prefs {
   return {
@@ -218,5 +218,85 @@ describe("parseAssistantReply", () => {
     const { text, plan } = parseAssistantReply(raw, CLASSES, makePrefs());
     expect(plan.actions).toHaveLength(0);
     expect(text).toContain("正文");
+  });
+});
+
+describe("便签与知识库意图归一化（v1.8.2）", () => {
+  it("note.save 新建：position 取当前最小-1，截止支持日期串与清除", () => {
+    const notes: NoteEntity[] = [{ ...EMPTY_NOTE, id: 2, uid: "n2", title: "旧签", position: 3, deletedAt: 0 }];
+    const raw = [
+      { type: "note.save", note: { title: "买书", content: "两本", colorIndex: 5, deadlineAt: "2026-12-20" } },
+      { type: "note.save", note: { id: 2, deadlineAt: null } },
+    ];
+    const { actions, skipped } = buildPlan(raw, [], makePrefs(), notes);
+    expect(skipped).toEqual([]);
+    expect(actions).toHaveLength(2);
+    const created = actions[0] as Extract<typeof actions[0], { kind: "note.save" }>;
+    expect(created.before).toBeNull();
+    expect(created.after.position).toBe(2);
+    expect(created.after.deadlineAt).toBe(new Date(2026, 11, 20, 8, 0, 0).getTime());
+    const patched = actions[1] as Extract<typeof actions[1], { kind: "note.save" }>;
+    expect(patched.after.id).toBe(2);
+    expect(patched.after.deadlineAt).toBe(0);
+    expect(patched.after.title).toBe("旧签"); // 缺 title 用改前补
+  });
+
+  it("note.save 颜色越界与截止格式非法时整条丢弃并说明", () => {
+    const raw = [
+      { type: "note.save", note: { title: "a", colorIndex: 9 } },
+      { type: "note.save", note: { title: "b", deadlineAt: "20号" } },
+    ];
+    const { actions, skipped } = buildPlan(raw, [], makePrefs(), []);
+    expect(actions).toHaveLength(0);
+    expect(skipped.some((s) => s.includes("颜色编号越界"))).toBe(true);
+    expect(skipped.some((s) => s.includes("截止时间格式不对"))).toBe(true);
+  });
+
+  it("note.delete 按 id 定位；不存在的 id 丢弃", () => {
+    const notes: NoteEntity[] = [{ ...EMPTY_NOTE, id: 7, uid: "n7", title: "x", deletedAt: 0 }];
+    const { actions, skipped } = buildPlan([{ type: "note.delete", id: 7 }, { type: "note.delete", id: 99 }], [], makePrefs(), notes);
+    expect(actions).toHaveLength(1);
+    expect((actions[0] as { kind: string }).kind).toBe("note.delete");
+    expect(skipped.some((s) => s.includes("不存在"))).toBe(true);
+  });
+
+  it("knowledge.write：忘写 .md 自动补；.. 与隐藏段拒绝；未配库根整类丢弃", () => {
+    const vaultPaths = ["高数/极限.md"];
+    const chars = new Map([["高数/极限.md", 5]]);
+    const raw = [
+      { type: "knowledge.write", path: "高数/极限", content: "全文" },
+      { type: "knowledge.write", path: "../逃逸.md", content: "x" },
+      { type: "knowledge.write", path: ".trash/x.md", content: "x" },
+    ];
+    const { actions, skipped } = buildPlan(raw, [], makePrefs(), [], vaultPaths, chars);
+    expect(actions).toHaveLength(1);
+    const w = actions[0] as { kind: string; path: string; before: { chars: number } | null };
+    expect(w.path).toBe("高数/极限.md");
+    expect(w.before).toEqual({ chars: 5 });
+
+    const blocked = buildPlan([{ type: "knowledge.write", path: "a.md", content: "x" }], [], makePrefs(), [], null);
+    expect(blocked.actions).toHaveLength(0);
+    expect(blocked.skipped.some((s) => s.includes("没配置库根"))).toBe(true);
+    const rejected = buildPlan(raw, [], makePrefs(), [], vaultPaths, chars);
+    expect(rejected.skipped.filter((s) => s.includes("路径不合法"))).toHaveLength(2);
+  });
+
+  it("knowledge.trash：清单里不存在不删；write 缺 content 丢弃", () => {
+    const raw = [
+      { type: "knowledge.trash", path: "不存在.md" },
+      { type: "knowledge.write", path: "a.md" },
+    ];
+    const { actions, skipped } = buildPlan(raw, [], makePrefs(), [], ["高数/极限.md"], new Map());
+    expect(actions).toHaveLength(0);
+    expect(skipped.some((s) => s.includes("不存在"))).toBe(true);
+    expect(skipped.some((s) => s.includes("缺 content"))).toBe(true);
+  });
+
+  it("normVaultPath：反斜杠/多余斜杠/空段归一，非 .md 补后缀", () => {
+    expect(normVaultPath("a\\b//c")).toBe("a/b/c.md");
+    expect(normVaultPath("/x/y.md/")).toBe("x/y.md");
+    expect(normVaultPath("A.MD")).toBe("A.MD");
+    expect(normVaultPath("..")).toBeNull();
+    expect(normVaultPath("")).toBeNull();
   });
 });
