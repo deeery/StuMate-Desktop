@@ -5,6 +5,9 @@
  * 避免 WebView 里 fetch 的 CORS 变数）。换 key / 换模型只动这一个文件。
  */
 
+import type { Prefs } from "../model/types";
+import { currentWeek } from "../model/weekSchedule";
+
 export const AI_BASE_URL = "https://api.deepseek.com";
 /** 官方接口只认 deepseek-flash / deepseek-v4-pro（"deepseek4.1flash1017" 会 400） */
 export const AI_MODEL = "deepseek-flash";
@@ -37,7 +40,8 @@ const PROTOCOL = `你是 StuMate Lite（一款 Windows 桌面课表/学习管理
   新建课程不带 id 或 id 为 0。可用字段：
   title 课程名（必填）、dayOfWeek（Monday..Sunday）、startTime/endTime
   （"HH:mm"，结束必须晚于开始）、room 教室、teacher 教师、
-  weeks 上课周次（如 "1-16周"、"1-8周,10-12周"，空串 = 每周都上）、
+  weeks 上课周次（如 "1-16周"、"1-8周,10-12周"，空串 = 每周都上；
+  周次口径与下方「当前是第 N 周」一致）、
   date 临时日期（"yyyy-MM-dd"，空串 = 长期课程）。只给需要设置的字段即可。
 - class.delete —— 按 id 删除课程。
 - prefs.set —— 只允许这些键（键值类型固定，写别的会被丢弃）：
@@ -56,8 +60,29 @@ const PROTOCOL = `你是 StuMate Lite（一款 Windows 桌面课表/学习管理
   会按 Markdown 渲染；但 stumate 围栏块本身不算排版，语义不变。
 - 用简体中文、简短口语化地回复。`;
 
-export function buildSystemPrompt(classes: unknown, prefs: unknown): string {
+function pad(n: number): string {
+  return String(n).padStart(2, "0");
+}
+
+/** 现场拼「当前时间 + 学期周次」两行。周次口径与课表过滤/今日页完全同源
+ *  （prefs.week1Monday = 第 1 周的周一）；未校准时如实告诉 AI，不许它猜。 */
+function nowContext(prefs: Prefs): string {
+  const now = new Date();
+  const date = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+  const time = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
+  const weekday = `周${"日一二三四五六"[now.getDay()]}`;
+  const week = currentWeek(prefs?.week1Monday ?? 0, now.getTime());
+  const weekLine = week
+    ? `当前是第 ${week} 周（课程 weeks 周次同此口径）`
+    : `学期周次未校准（设置里未定第 1 周的周一），涉及周次的问题要如实说明、不要猜测`;
+  return `当前时间：${date} ${weekday} ${time}
+${weekLine}`;
+}
+
+export function buildSystemPrompt(classes: unknown, prefs: Prefs): string {
   return `${PROTOCOL}
+
+${nowContext(prefs)}
 
 当前课程列表（JSON 数组）：
 ${JSON.stringify(classes)}

@@ -4307,26 +4307,20 @@ button.kb-caret:focus-visible {
   flex: 0 0 auto;
 }
 
-/* ── 「AI」一级页：聊天体装进一张外卡、限宽居中 ─────────────────── */
+/* ── 「AI」一级页：聊天体占满整个子窗口，不留空边（v1.8.1-d）────────── */
 
 .ai-page {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  padding: var(--page-padding);
 }
 
 .ai-page .ai-chat {
   flex: 1;
   min-height: 0;
   width: 100%;
-  max-width: 760px;
-  margin: 0 auto;
-  background: var(--bg);
-  border: 1px solid var(--outline);
-  border-radius: var(--radius-card);
-  overflow: hidden;
+  max-width: none;
 }
 
 /* ── v1.8.1-c · AI 消息的 Markdown 渲染 ────────────────────────────
