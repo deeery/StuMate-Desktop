@@ -80,7 +80,7 @@ pub(crate) fn trace(dir: &std::path::Path, msg: &str) {
 /// `HRESULT(0x8007139F) 组或资源的状态不是执行请求操作的正确状态`。
 /// 提醒浮窗踩过这个坑，所以这里抽成函数，两个窗口共用。
 pub(crate) fn browser_args() -> String {
-    std::env::var("STUMATE_LITE_BROWSER_ARGS")
+    let mut args = std::env::var("STUMATE_LITE_BROWSER_ARGS")
         .ok()
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| {
@@ -91,7 +91,15 @@ pub(crate) fn browser_args() -> String {
             } else {
                 String::new()
             }
-        })
+        });
+    // 演示/自动化通道：STUMATE_CDP_PORT=9333 时开放 WebView2 远程调试端口
+    if let Ok(port) = std::env::var("STUMATE_CDP_PORT") {
+        if !port.trim().is_empty() {
+            if !args.is_empty() { args.push(' '); }
+            args.push_str(&format!("--remote-debugging-port={}", port.trim()));
+        }
+    }
+    args
 }
 
 #[tauri::command]
@@ -1062,6 +1070,9 @@ pub fn run() {
             splash_signal,
             debug_log,
             ai::ai_chat,
+            ai::ai_cred_get,
+            ai::ai_cred_set,
+            ai::ai_cred_clear,
             classes_list,
             class_save,
             class_delete,

@@ -12,7 +12,8 @@
 import { useSyncExternalStore } from "react";
 import { api, errorText } from "../api";
 import type { ClassEntity, NoteEntity, Prefs } from "../model/types";
-import { AI_API_KEY, AI_BASE_URL, AI_MODEL, buildSystemPrompt } from "./config";
+import { buildSystemPrompt } from "./config";
+import { resolveAiConfig } from "./cred";
 import { normVaultPath, parseAssistantReply, type AiPlan } from "./plan";
 
 export interface AiChatMessage {
@@ -155,10 +156,12 @@ export async function sendAiMessage(text: string): Promise<void> {
     );
     const vault = await vaultSnapshot(prefs.vaultRoot ?? "");
     const system = buildSystemPrompt(rt.getClasses(), prefs, noteSnapshot, vault);
+    // 配置解析：设置页保存的加密凭证优先；没配过回落 config.ts 内置常量
+    const cfg = await resolveAiConfig();
     const reply = await api.aiChat({
-      baseUrl: AI_BASE_URL,
-      apiKey: AI_API_KEY,
-      model: AI_MODEL,
+      baseUrl: cfg.baseUrl,
+      ...(cfg.apiKey ? { apiKey: cfg.apiKey } : {}),
+      model: cfg.model,
       messages: [
         { role: "system", content: system },
         ...history,

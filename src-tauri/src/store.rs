@@ -34,10 +34,17 @@ pub struct Paths {
 
 impl Paths {
     pub fn resolve() -> Self {
-        let base = std::env::var("APPDATA")
+        // 演示/实验通道：STUMATE_DATA_DIR 显式指定数据目录（隔离真实用户数据）
+        let base = std::env::var("STUMATE_DATA_DIR")
             .ok()
             .filter(|s| !s.trim().is_empty())
             .map(PathBuf::from)
+            .or_else(|| {
+                std::env::var("APPDATA")
+                    .ok()
+                    .filter(|s| !s.trim().is_empty())
+                    .map(PathBuf::from)
+            })
             .or_else(|| std::env::var("USERPROFILE").ok().map(|p| PathBuf::from(p).join(".stumate")))
             .unwrap_or_else(|| PathBuf::from("."));
         let data_dir = base.join("StuMate");

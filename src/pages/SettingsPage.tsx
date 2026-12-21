@@ -19,6 +19,7 @@ import { parseTimetablePdf, type ParsedCourse } from "../model/timetablePdf";
 import { EMPTY_CLASS } from "../model/types";
 import { ACCENTS, accentOf, accentSwatch } from "../model/accent";
 import { THEME_OPTIONS } from "../model/theme";
+import { AiServiceSection } from "../components/AiServiceSection";
 
 const MODULE_LABELS: Record<string, string> = {
   courses: "课程表",
@@ -418,6 +419,8 @@ export function SettingsPage({
             关掉之后已经选好的库目录、库里的文件都保留，重新打开还是原来那份。
           </div>
         </Section>
+
+        <AiServiceSection ctx={ctx} />
 
         <AccountSection ctx={ctx} />
 

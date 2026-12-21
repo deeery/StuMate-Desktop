@@ -181,11 +181,21 @@ export const api = {
   // 出网在 Rust 侧（native-tls，与云同步同一条路线），前端不直接 fetch，
   // 免掉 WebView 里的 CORS 变数。返回 AI 的正文文本。
   aiChat: (opts: {
-    baseUrl: string;
-    apiKey: string;
-    model: string;
+    baseUrl?: string;
+    /** 不传时由 Rust 侧从「设置 → AI 服务」保存的加密凭证里解出 */
+    apiKey?: string;
+    model?: string;
     messages: { role: string; content: string }[];
   }) => invoke<string>("ai_chat", opts),
+
+  // ── AI 凭证（实验性）：DPAPI 加密落盘，不进 DB / 不参与同步 ──────
+  aiCredGet: () =>
+    invoke<{ provider: string; baseUrl: string; model: string; hasKey: boolean; keyMasked: string } | null>(
+      "ai_cred_get",
+    ),
+  aiCredSet: (opts: { provider: string; baseUrl: string; model: string; apiKey: string }) =>
+    invoke<void>("ai_cred_set", opts),
+  aiCredClear: () => invoke<void>("ai_cred_clear"),
 
   // 备份
   backupExport: (modules: string[], path: string) =>

@@ -324,9 +324,13 @@ export function buildPlan(
         skipped.push("一条课程修改没有课程名，也没法按 id 定位到已有课程，已丢弃");
         continue;
       }
-      const day = normDay(c.dayOfWeek);
-      const start = normTime(c.startTime);
-      const end = normTime(c.endTime);
+      // 实验修复：改「已有课程」的某个字段时，模型按提示词只带需要改的字段，
+      // dayOfWeek/startTime/endTime 经常缺省 —— 和 title 一样从改前课程补齐，
+      // 不能当非法输入丢弃（否则改教室、改老师这类意图永远出不了预览卡）。
+      // 只有「新建课程」或改前也不存在时才要求模型给全。
+      const day = normDay(c.dayOfWeek) ?? (before ? before.dayOfWeek : null);
+      const start = normTime(c.startTime) ?? (before ? before.startTime : null);
+      const end = normTime(c.endTime) ?? (before ? before.endTime : null);
       if (!day) {
         skipped.push(`「${title}」的星期不认识（${String(c.dayOfWeek)}），已丢弃`);
         continue;

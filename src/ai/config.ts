@@ -1,21 +1,20 @@
 /**
- * AI 助手的服务配置（v1.8.1-a）。
+ * AI 助手的服务配置（v1.8.1-a 引入；v1.8.4 起服务地址/模型/凭证由设置页配置）。
  *
- * key 是临时的，走 Rust 侧的 `ai_chat` 命令出网（与云同步同一条 TLS 路线，
- * 避免 WebView 里 fetch 的 CORS 变数）。换 key / 换模型只动这一个文件。
+ * 出网统一走 Rust 侧的 `ai_chat` 命令（与云同步同一条 TLS 路线，避免 WebView
+ * 里 fetch 的 CORS 变数）。API Key 永不写进源码：在设置页「AI 服务」区块填写，
+ * 由 Rust 侧 Windows DPAPI 加密落盘（data_dir/ai_cred.json，不进 DB、不参与同步）。
+ *
+ * 下面三个常量只是**未配置时的回落默认值**；设置页配置过的凭证永远优先。
  */
 
 import type { NoteEntity, Prefs } from "../model/types";
 import { currentWeek } from "../model/weekSchedule";
 
 export const AI_BASE_URL = "https://api.deepseek.com";
-/** 官方接口只认 deepseek-flash / deepseek-v4-pro（"deepseek4.1flash1017" 会 400） */
+/** 回落默认模型（DeepSeek 官方）；设置页配置后以凭证为准 */
 export const AI_MODEL = "deepseek-flash";
-/**
- * 出网凭据：不随源码分发（此前硬编码的 key 已泄漏并作废）。
- * 留空 = AI 助手未配置；在本地把 key 填到这里使用，切勿提交真实密钥。
- */
-export const AI_API_KEY = "";
+export const AI_API_KEY = ""; // 永不随源码分发；走设置页 DPAPI 加密凭证
 
 /**
  * 系统提示词。能力边界写死：只许改课程与设置。
