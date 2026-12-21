@@ -11,7 +11,11 @@ import { currentWeek } from "../model/weekSchedule";
 export const AI_BASE_URL = "https://api.deepseek.com";
 /** 官方接口只认 deepseek-flash / deepseek-v4-pro（"deepseek4.1flash1017" 会 400） */
 export const AI_MODEL = "deepseek-flash";
-export const AI_API_KEY = "sk-0d1190b3b26d499eb2c9b5e703a0f797";
+/**
+ * 出网凭据：不随源码分发（此前硬编码的 key 已泄漏并作废）。
+ * 留空 = AI 助手未配置；在本地把 key 填到这里使用，切勿提交真实密钥。
+ */
+export const AI_API_KEY = "";
 
 /**
  * 系统提示词。能力边界写死：只许改课程与设置。
